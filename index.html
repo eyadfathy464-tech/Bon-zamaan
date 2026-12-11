@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>نظام متابعة البار والباريستا والجرد</title>
+    <title>نظام متابعة البار والباريستا والجرد — Firestore</title>
     <style>
         * { box-sizing: border-box; touch-action: manipulation; }
         body {
@@ -99,6 +99,14 @@
             border-radius: 20px;
             font-weight: bold;
             font-size: 0.84rem;
+        }
+        .status.syncing {
+            background: #fff8e1;
+            color: #ef6c00;
+        }
+        .status.warn {
+            background: #ffebee;
+            color: #c62828;
         }
         .banner {
             background: #eef6ff;
@@ -298,7 +306,7 @@
             <button type="button" id="openSettingsBtn" class="btn btn-settings" style="display:none;">⚙️ الإعدادات</button>
             <button type="button" id="openReportsBtn" class="btn btn-report" style="display:none;">📊 التقارير الكاملة للأدمن</button>
             <button type="button" id="logoutBtn" class="btn btn-logout">🚪 تسجيل خروج</button>
-            <div id="status" class="status">✓ محفوظ تلقائياً</div>
+            <div id="status" class="status">✓ جاهز</div>
         </div>
     </header>
 
@@ -470,41 +478,72 @@
     </div>
     <button type="button" id="moreShortBtn" class="btn">+ نقص إضافي</button>
 
-    <!-- الهالك -->
-    <h2>🗑️ الهالك</h2>
-    <div class="table-wrap">
-        <table>
-            <thead>
-                <tr><th>الصنف</th><th>الكمية</th><th>السبب</th><th>التكلفة</th></tr>
-            </thead>
-            <tbody id="wasteTable">
-                <tr><td><input type="text"></td><td><input type="text"></td><td><input type="text"></td><td><input type="text"></td></tr>
-            </tbody>
-        </table>
+    <!-- الهالك (يظهر للأدمن فقط) -->
+    <div id="wasteSection">
+        <h2>🗑️ الهالك</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>الصنف</th><th>الكمية</th><th>السبب</th><th>التكلفة</th></tr>
+                </thead>
+                <tbody id="wasteTable">
+                    <tr><td><input type="text"></td><td><input type="text"></td><td><input type="text"></td><td><input type="text"></td></tr>
+                </tbody>
+            </table>
+        </div>
+        <button type="button" id="moreWasteBtn" class="btn">+ هالك إضافي</button>
     </div>
-    <button type="button" id="moreWasteBtn" class="btn">+ هالك إضافي</button>
 
-    <!-- تقييم الباريستا -->
-    <h2>📊 تقييم الباريستا (من 100)</h2>
-    <div class="grid">
-        <div><label>عدم التأخير والالتزام (20):</label><input type="number" class="sc" value="20" max="20"></div>
-        <div><label>عدم تكرار الأغلاط (20):</label><input type="number" class="sc" value="20" max="20"></div>
-        <div><label>تركيز الباريستا في الشفت (10):</label><input type="number" class="sc" value="10" max="10"></div>
-        <div><label>تحمل الضغط (20):</label><input type="number" class="sc" value="20" max="20"></div>
-        <div><label>تطبيق معايير الخامات والريسبي (30):</label><input type="number" class="sc" value="30" max="30"></div>
-    </div>
-    <div class="total">
-        <span>إجمالي تقييم الباريستا:</span>
-        <span id="totalText">100 / 100</span>
+    <!-- تقييم الباريستا (يظهر للأدمن فقط) -->
+    <div id="evaluationSection">
+        <h2>📊 تقييم الباريستا (من 100)</h2>
+        <div class="grid">
+            <div><label>عدم التأخير والالتزام (20):</label><input type="number" class="sc" value="20" max="20"></div>
+            <div><label>عدم تكرار الأغلاط (20):</label><input type="number" class="sc" value="20" max="20"></div>
+            <div><label>تركيز الباريستا في الشفت (10):</label><input type="number" class="sc" value="10" max="10"></div>
+            <div><label>تحمل الضغط (20):</label><input type="number" class="sc" value="20" max="20"></div>
+            <div><label>تطبيق معايير الخامات والريسبي (30):</label><input type="number" class="sc" value="30" max="30"></div>
+        </div>
+        <div class="total">
+            <span>إجمالي تقييم الباريستا:</span>
+            <span id="totalText">100 / 100</span>
+        </div>
     </div>
 </div>
 
-<script>
-(function() {
-    var memoryStore = null;
-    var currentRole = null;
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+    import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
-    var INVENTORY_STRUCTURE = [
+    const FIREBASE_CONFIG = {
+        apiKey: "YOUR_API_KEY",
+        authDomain: "YOUR_PROJECT.firebaseapp.com",
+        projectId: "YOUR_PROJECT_ID",
+        storageBucket: "YOUR_PROJECT.appspot.com",
+        messagingSenderId: "YOUR_SENDER_ID",
+        appId: "YOUR_APP_ID"
+    };
+
+    const FIRESTORE_DOC_PATH = ["bar_operations", "main_sheet"];
+    const STORAGE_KEY = "bar_firestore_system_v11";
+
+    let db = null;
+    const isFirebaseConfigured = FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY" && FIREBASE_CONFIG.projectId !== "YOUR_PROJECT_ID";
+
+    if (isFirebaseConfigured) {
+        try {
+            const fbApp = initializeApp(FIREBASE_CONFIG);
+            db = getFirestore(fbApp);
+        } catch (e) {
+            db = null;
+        }
+    }
+
+    let memoryStore = null;
+    let currentRole = null;
+    let saveTimeout = null;
+
+    const INVENTORY_STRUCTURE = [
         { type: "section", title: "1. قسم الهوت درنك (Hot Drinks)" },
         { type: "item", name: "سنجل إسبريسو" },
         { type: "item", name: "دبل إسبريسو" },
@@ -564,7 +603,7 @@
         { type: "item", name: "شاي كرك" }
     ];
 
-    var appData = {
+    let appData = {
         credentials: {
             adminUser: "admin",
             adminPass: "1234",
@@ -584,58 +623,178 @@
             { title: "عمل Backflush وتنظيف جروب الماكينة والستيم واند", status: "", comment: "" },
             { title: "جرد البار وتحديد النواقص والهالك وتغطية الخامات", status: "", comment: "" }
         ],
-        inventoryValues: {}
+        inventoryValues: {},
+        orders: [],
+        shortages: [],
+        wastes: [],
+        scores: [20, 20, 10, 20, 30]
     };
 
-    function safeSave() {
+    function setStatusBadge(text, mode = "ok") {
+        const el = document.getElementById("status");
+        if (!el) return;
+        el.textContent = text;
+        el.className = "status" + (mode === "syncing" ? " syncing" : (mode === "warn" ? " warn" : ""));
+    }
+
+    function applyParsedData(parsed) {
+        if (!parsed) return;
+        if (parsed.credentials) {
+            appData.credentials.adminUser = parsed.credentials.adminUser || "admin";
+            appData.credentials.adminPass = parsed.credentials.adminPass || "1234";
+            appData.credentials.baristaUser = parsed.credentials.baristaUser || "barista";
+            appData.credentials.baristaPass = parsed.credentials.baristaPass || "1111";
+        }
+        if (Array.isArray(parsed.customCategories)) appData.customCategories = parsed.customCategories;
+        appData.headNotes = parsed.headNotes || "";
+        appData.baristaName = parsed.baristaName || "";
+        appData.evalDate = parsed.evalDate || "";
+        appData.costControl = parsed.costControl || "";
+        if (Array.isArray(parsed.openingTasks)) appData.openingTasks = parsed.openingTasks;
+        if (Array.isArray(parsed.closingTasks)) appData.closingTasks = parsed.closingTasks;
+        if (parsed.inventoryValues && typeof parsed.inventoryValues === "object") {
+            appData.inventoryValues = parsed.inventoryValues;
+        }
+        if (Array.isArray(parsed.orders) && parsed.orders.length) appData.orders = parsed.orders;
+        if (Array.isArray(parsed.shortages) && parsed.shortages.length) appData.shortages = parsed.shortages;
+        if (Array.isArray(parsed.wastes) && parsed.wastes.length) appData.wastes = parsed.wastes;
+        if (Array.isArray(parsed.scores) && parsed.scores.length === 5) appData.scores = parsed.scores;
+    }
+
+    function snapshotTablesToAppData() {
         appData.baristaName = document.getElementById("baristaName").value;
         appData.evalDate = document.getElementById("evalDate").value;
         appData.costControl = document.getElementById("costControl").value;
         appData.headNotes = document.getElementById("headNotesInput").value;
-        memoryStore = JSON.stringify(appData);
-        try {
-            if (window.localStorage) {
-                window.localStorage.setItem("bar_full_system_v9", memoryStore);
-            }
-        } catch (e) {}
-        document.getElementById("status").textContent = "✓ محفوظ تلقائياً";
+
+        appData.orders = Array.from(document.querySelectorAll("#orderTable tr")).map(tr => {
+            const inps = tr.querySelectorAll("input");
+            const sels = tr.querySelectorAll("select");
+            return {
+                item: inps[0] ? inps[0].value : "",
+                qty: inps[1] ? inps[1].value : "",
+                unit: sels[0] ? sels[0].value : "كيلو",
+                status: sels[1] ? sels[1].value : "مطلوب",
+                notes: inps[2] ? inps[2].value : ""
+            };
+        });
+
+        appData.shortages = Array.from(document.querySelectorAll("#shortTable tr")).map(tr => {
+            const inps = tr.querySelectorAll("input");
+            return {
+                item: inps[0] ? inps[0].value : "",
+                qty: inps[1] ? inps[1].value : "",
+                notes: inps[2] ? inps[2].value : ""
+            };
+        });
+
+        appData.wastes = Array.from(document.querySelectorAll("#wasteTable tr")).map(tr => {
+            const inps = tr.querySelectorAll("input");
+            return {
+                item: inps[0] ? inps[0].value : "",
+                qty: inps[1] ? inps[1].value : "",
+                reason: inps[2] ? inps[2].value : "",
+                cost: inps[3] ? inps[3].value : ""
+            };
+        });
+
+        appData.scores = Array.from(document.querySelectorAll(".sc")).map(i => Number(i.value) || 0);
+        appData.lastUpdatedAt = new Date().toISOString();
     }
 
-    function safeLoad() {
-        var raw = memoryStore;
+    function hydrateInputsFromAppData() {
+        document.getElementById("baristaName").value = appData.baristaName || "";
+        document.getElementById("evalDate").value = appData.evalDate || "";
+        document.getElementById("costControl").value = appData.costControl || "";
+        document.getElementById("headNotesInput").value = appData.headNotes || "";
+
+        if (appData.orders.length) {
+            const tb = document.getElementById("orderTable");
+            tb.innerHTML = "";
+            appData.orders.forEach(o => appendOrderRow(o));
+        }
+        if (appData.shortages.length) {
+            const tb = document.getElementById("shortTable");
+            tb.innerHTML = "";
+            appData.shortages.forEach(s => appendShortRow(s));
+        }
+        if (appData.wastes.length) {
+            const tb = document.getElementById("wasteTable");
+            tb.innerHTML = "";
+            appData.wastes.forEach(w => appendWasteRow(w));
+        }
+        const scInputs = document.querySelectorAll(".sc");
+        appData.scores.forEach((val, idx) => {
+            if (scInputs[idx] !== undefined) scInputs[idx].value = val;
+        });
+    }
+
+    async function pushToFirestoreNow() {
+        snapshotTablesToAppData();
+        const serialized = JSON.stringify(appData);
+        memoryStore = serialized;
         try {
-            if (!raw && window.localStorage) {
-                raw = window.localStorage.getItem("bar_full_system_v9");
+            if (window.localStorage) {
+                window.localStorage.setItem(STORAGE_KEY, serialized);
             }
         } catch (e) {}
-        if (!raw) return;
+
+        if (!db) {
+            setStatusBadge(isFirebaseConfigured ? "✓ محفوظ محلياً" : "✓ محفوظ محلياً (أضف مفاتيح Firestore)", isFirebaseConfigured ? "ok" : "warn");
+            return;
+        }
+
         try {
-            var parsed = JSON.parse(raw);
-            if (parsed) {
-                if (parsed.credentials) {
-                    appData.credentials.adminUser = parsed.credentials.adminUser || "admin";
-                    appData.credentials.adminPass = parsed.credentials.adminPass || "1234";
-                    appData.credentials.baristaUser = parsed.credentials.baristaUser || "barista";
-                    appData.credentials.baristaPass = parsed.credentials.baristaPass || "1111";
-                }
-                if (Array.isArray(parsed.customCategories)) appData.customCategories = parsed.customCategories;
-                appData.headNotes = parsed.headNotes || "";
-                appData.baristaName = parsed.baristaName || "";
-                appData.evalDate = parsed.evalDate || "";
-                appData.costControl = parsed.costControl || "";
-                if (Array.isArray(parsed.openingTasks)) appData.openingTasks = parsed.openingTasks;
-                if (Array.isArray(parsed.closingTasks)) appData.closingTasks = parsed.closingTasks;
-                if (parsed.inventoryValues && typeof parsed.inventoryValues === "object") {
-                    appData.inventoryValues = parsed.inventoryValues;
-                }
+            setStatusBadge("⏳ جاري الرفع لـ Firestore...", "syncing");
+            await setDoc(doc(db, FIRESTORE_DOC_PATH[0], FIRESTORE_DOC_PATH[1]), appData, { merge: true });
+            setStatusBadge("✓ محفوظ في Firestore", "ok");
+        } catch (err) {
+            setStatusBadge("✓ محفوظ محلياً (تعذر الاتصال بـ Firestore)", "warn");
+        }
+    }
+
+    function scheduleAutoSave() {
+        setStatusBadge("⏳ جاري الحفظ...", "syncing");
+        clearTimeout(saveTimeout);
+        saveTimeout = setTimeout(() => {
+            pushToFirestoreNow();
+        }, 700);
+    }
+
+    async function loadInitialData() {
+        try {
+            if (window.localStorage) {
+                const localRaw = window.localStorage.getItem(STORAGE_KEY);
+                if (localRaw) applyParsedData(JSON.parse(localRaw));
             }
         } catch (e) {}
+
+        if (db) {
+            try {
+                setStatusBadge("⏳ جاري مزامنة Firestore...", "syncing");
+                const snap = await getDoc(doc(db, FIRESTORE_DOC_PATH[0], FIRESTORE_DOC_PATH[1]));
+                if (snap.exists()) {
+                    applyParsedData(snap.data());
+                    memoryStore = JSON.stringify(appData);
+                    try {
+                        if (window.localStorage) window.localStorage.setItem(STORAGE_KEY, memoryStore);
+                    } catch (e) {}
+                }
+                setStatusBadge("✓ متصل بـ Firestore", "ok");
+            } catch (err) {
+                setStatusBadge("✓ يعمل بالنسخة المحلية", "warn");
+            }
+        } else {
+            setStatusBadge("✓ جاهز (أضف مفاتيح Firestore)", "warn");
+        }
+
+        hydrateInputsFromAppData();
     }
 
     function attemptLogin() {
-        var u = (document.getElementById("loginUser").value || "").trim();
-        var p = (document.getElementById("loginPass").value || "").trim();
-        var errBox = document.getElementById("loginError");
+        const u = (document.getElementById("loginUser").value || "").trim();
+        const p = (document.getElementById("loginPass").value || "").trim();
+        const errBox = document.getElementById("loginError");
 
         if (u === appData.credentials.adminUser && p === appData.credentials.adminPass) {
             currentRole = "admin";
@@ -654,15 +813,19 @@
         document.getElementById("loginScreen").style.display = "none";
         document.getElementById("mainApp").style.display = "block";
 
-        var isAdmin = (currentRole === "admin");
+        const isAdmin = currentRole === "admin";
         document.getElementById("loggedUserBadge").textContent = isAdmin
             ? "الحساب الحالي: هيد / أدمن (صلاحيات كاملة + الإعدادات + التقارير)"
-            : "الحساب الحالي: باريستا (تنفيذ المهام + الجرد + الطلبية + النواقص + الهالك)";
+            : "الحساب الحالي: باريستا (تنفيذ المهام + الجرد + الطلبية + النواقص)";
 
         document.getElementById("openSettingsBtn").style.display = isAdmin ? "inline-block" : "none";
         document.getElementById("openReportsBtn").style.display = isAdmin ? "inline-block" : "none";
         document.getElementById("adminOpenBar").style.display = isAdmin ? "flex" : "none";
         document.getElementById("adminCloseBar").style.display = isAdmin ? "flex" : "none";
+
+        // إخفاء الهالك وتقييم الباريستا عن الباريستا وإظهارهما للأدمن فقط
+        document.getElementById("wasteSection").style.display = isAdmin ? "block" : "none";
+        document.getElementById("evaluationSection").style.display = isAdmin ? "block" : "none";
 
         if (!isAdmin) {
             document.getElementById("settingsPanel").style.display = "none";
@@ -670,8 +833,8 @@
         }
 
         document.getElementById("roleBanner").innerHTML = isAdmin
-            ? "أنت مسجل دخول كـ <strong>هيد / أدمن</strong>: يمكنك تحديد مهام Opening و Closing، تعديل اليوزر والباسورد وإضافة الفئات من <strong>الإعدادات</strong>، ومراجعة <strong>التقارير الكاملة</strong>."
-            : "أنت مسجل دخول كـ <strong>باريستا</strong>: علّم <strong>✓ صح</strong> أو <strong>✗ خطأ</strong> على المهام المحددة مع كتابة <strong>كومنت</strong>، وأكمل الجرد والطلبية والنواقص والهالك.";
+            ? "أنت مسجل دخول كـ <strong>هيد / أدمن</strong>: يتم رفع وحفظ كل التغييرات تلقائياً في <strong>Firestore</strong>."
+            : "أنت مسجل دخول كـ <strong>باريستا</strong>: علّم <strong>✓ صح</strong> أو <strong>✗ خطأ</strong> على المهام المحددة مع كتابة <strong>كومنت</strong>، وأكمل الجرد والطلبية والنواقص.";
 
         syncSettingsInputs();
         renderCustomCategories();
@@ -680,7 +843,8 @@
         calcScores();
     }
 
-    function logoutToLogin() {
+    async function logoutToLogin() {
+        await pushToFirestoreNow();
         currentRole = null;
         document.getElementById("loginUser").value = "";
         document.getElementById("loginPass").value = "";
@@ -698,11 +862,11 @@
         document.getElementById("headNotesInput").value = appData.headNotes || "";
     }
 
-    function saveSettingsFromPanel() {
-        var au = (document.getElementById("setAdminUser").value || "").trim();
-        var ap = (document.getElementById("setAdminPass").value || "").trim();
-        var bu = (document.getElementById("setBaristaUser").value || "").trim();
-        var bp = (document.getElementById("setBaristaPass").value || "").trim();
+    async function saveSettingsFromPanel() {
+        const au = (document.getElementById("setAdminUser").value || "").trim();
+        const ap = (document.getElementById("setAdminPass").value || "").trim();
+        const bu = (document.getElementById("setBaristaUser").value || "").trim();
+        const bp = (document.getElementById("setBaristaPass").value || "").trim();
 
         if (au) appData.credentials.adminUser = au;
         if (ap) appData.credentials.adminPass = ap;
@@ -710,97 +874,93 @@
         if (bp) appData.credentials.baristaPass = bp;
         appData.headNotes = document.getElementById("headNotesInput").value;
 
-        safeSave();
         buildDefaultInventoryTable();
-        alert("تم حفظ الإعدادات وتحديث بيانات الدخول والفئات بنجاح.");
+        await pushToFirestoreNow();
+        alert("تم حفظ الإعدادات ورفعها بنجاح.");
     }
 
     function renderCustomCategories() {
-        var box = document.getElementById("customCategoriesBox");
+        const box = document.getElementById("customCategoriesBox");
         box.innerHTML = "";
-        for (var i = 0; i < appData.customCategories.length; i++) {
-            (function(idx) {
-                var chip = document.createElement("div");
-                chip.className = "cat-chip";
-                var span = document.createElement("span");
-                span.textContent = appData.customCategories[idx];
-                var del = document.createElement("button");
-                del.type = "button";
-                del.className = "btn btn-danger";
-                del.style.padding = "2px 7px";
-                del.textContent = "×";
-                del.addEventListener("click", function() {
-                    appData.customCategories.splice(idx, 1);
-                    renderCustomCategories();
-                    buildDefaultInventoryTable();
-                    safeSave();
-                });
-                chip.appendChild(span);
-                chip.appendChild(del);
-                box.appendChild(chip);
-            })(i);
-        }
+        appData.customCategories.forEach((catName, idx) => {
+            const chip = document.createElement("div");
+            chip.className = "cat-chip";
+            const span = document.createElement("span");
+            span.textContent = catName;
+            const del = document.createElement("button");
+            del.type = "button";
+            del.className = "btn btn-danger";
+            del.style.padding = "2px 7px";
+            del.textContent = "×";
+            del.addEventListener("click", () => {
+                appData.customCategories.splice(idx, 1);
+                renderCustomCategories();
+                buildDefaultInventoryTable();
+                scheduleAutoSave();
+            });
+            chip.append(span, del);
+            box.appendChild(chip);
+        });
     }
 
     function buildDefaultInventoryTable() {
-        var tbody = document.getElementById("invTable");
+        const tbody = document.getElementById("invTable");
         tbody.innerHTML = "";
-        var fullList = INVENTORY_STRUCTURE.slice();
-        for (var c = 0; c < appData.customCategories.length; c++) {
-            fullList.push({ type: "section", title: "قسم إضافي: " + appData.customCategories[c] });
+        const fullList = INVENTORY_STRUCTURE.slice();
+        appData.customCategories.forEach(cat => {
+            fullList.push({ type: "section", title: "قسم إضافي: " + cat });
             fullList.push({ type: "item", name: "" });
-        }
+        });
 
-        for (var i = 0; i < fullList.length; i++) {
-            var entry = fullList[i];
+        fullList.forEach(entry => {
             if (entry.type === "section") {
-                var secTr = document.createElement("tr");
+                const secTr = document.createElement("tr");
                 secTr.className = "section-row";
                 secTr.innerHTML = '<td colspan="4">' + entry.title + '</td>';
                 tbody.appendChild(secTr);
             } else {
                 appendInventoryItemRow(entry.name, appData.inventoryValues[entry.name] || {});
             }
-        }
+        });
     }
 
     function appendInventoryItemRow(itemName, savedVal) {
-        var tbody = document.getElementById("invTable");
-        var tr = document.createElement("tr");
+        const tbody = document.getElementById("invTable");
+        const tr = document.createElement("tr");
         tr.className = "inv-item-row";
 
-        var tdName = document.createElement("td");
-        var nameInp = document.createElement("input");
+        const tdName = document.createElement("td");
+        const nameInp = document.createElement("input");
         nameInp.type = "text";
         nameInp.className = "inv-name";
         nameInp.value = itemName || "";
         nameInp.placeholder = "اسم الخامة";
         tdName.appendChild(nameInp);
 
-        var tdReq = document.createElement("td");
-        var reqInp = document.createElement("input");
+        const tdReq = document.createElement("td");
+        const reqInp = document.createElement("input");
         reqInp.type = "number";
         reqInp.step = "any";
         reqInp.className = "req";
         reqInp.placeholder = "0";
-        reqInp.value = (savedVal.required !== undefined) ? savedVal.required : "";
+        reqInp.value = savedVal.required !== undefined ? savedVal.required : "";
         tdReq.appendChild(reqInp);
 
-        var tdCur = document.createElement("td");
-        var curInp = document.createElement("input");
+        const tdCur = document.createElement("td");
+        const curInp = document.createElement("input");
         curInp.type = "number";
         curInp.step = "any";
         curInp.className = "cur";
         curInp.placeholder = "0";
-        curInp.value = (savedVal.current !== undefined) ? savedVal.current : "";
+        curInp.value = savedVal.current !== undefined ? savedVal.current : "";
         tdCur.appendChild(curInp);
 
-        var tdDiff = document.createElement("td");
+        const tdDiff = document.createElement("td");
         tdDiff.className = "diff";
         tdDiff.textContent = "-";
 
-        var updateRowDiff = function() {
-            var key = nameInp.value.trim();
+        const updateRowDiff = () => {
+            const key = nameInp.value.trim();
             if (key) {
                 appData.inventoryValues[key] = {
                     required: reqInp.value,
@@ -811,21 +971,18 @@
                 tdDiff.textContent = "-";
                 tdDiff.className = "diff";
             } else {
-                var diff = (Number(curInp.value) || 0) - (Number(reqInp.value) || 0);
-                tdDiff.textContent = diff > 0 ? ("+" + diff) : String(diff);
+                const diff = (Number(curInp.value) || 0) - (Number(reqInp.value) || 0);
+                tdDiff.textContent = diff > 0 ? "+" + diff : String(diff);
                 tdDiff.className = "diff " + (diff < 0 ? "diff-neg" : (diff > 0 ? "diff-pos" : ""));
             }
-            safeSave();
+            scheduleAutoSave();
         };
 
         nameInp.addEventListener("input", updateRowDiff);
         reqInp.addEventListener("input", updateRowDiff);
         curInp.addEventListener("input", updateRowDiff);
 
-        tr.appendChild(tdName);
-        tr.appendChild(tdReq);
-        tr.appendChild(tdCur);
-        tr.appendChild(tdDiff);
+        tr.append(tdName, tdReq, tdCur, tdDiff);
         tbody.appendChild(tr);
 
         if (reqInp.value !== "" || curInp.value !== "") {
@@ -834,19 +991,19 @@
     }
 
     function addNewTask(type) {
-        var inp = document.getElementById(type === "opening" ? "newOpenText" : "newCloseText");
-        var val = (inp.value || "").trim();
+        const inp = document.getElementById(type === "opening" ? "newOpenText" : "newCloseText");
+        const val = (inp.value || "").trim();
         if (!val) return;
-        var list = (type === "opening") ? appData.openingTasks : appData.closingTasks;
+        const list = type === "opening" ? appData.openingTasks : appData.closingTasks;
         list.push({ title: val, status: "", comment: "" });
         inp.value = "";
         renderTasks();
-        safeSave();
+        scheduleAutoSave();
     }
 
     function buildTaskBox(type, boxId) {
-        var list = (type === "opening") ? appData.openingTasks : appData.closingTasks;
-        var box = document.getElementById(boxId);
+        const list = type === "opening" ? appData.openingTasks : appData.closingTasks;
+        const box = document.getElementById(boxId);
         box.innerHTML = "";
 
         if (!list.length) {
@@ -854,85 +1011,78 @@
             return;
         }
 
-        for (var i = 0; i < list.length; i++) {
-            (function(idx) {
-                var item = list[idx];
-                var card = document.createElement("div");
-                card.className = "task-item";
+        list.forEach((item, idx) => {
+            const card = document.createElement("div");
+            card.className = "task-item";
 
-                var top = document.createElement("div");
-                top.className = "task-top";
+            const top = document.createElement("div");
+            top.className = "task-top";
 
-                if (currentRole === "admin") {
-                    var editInp = document.createElement("input");
-                    editInp.type = "text";
-                    editInp.value = item.title;
-                    editInp.style.flex = "1";
-                    editInp.addEventListener("input", function() {
-                        list[idx].title = editInp.value;
-                        safeSave();
-                    });
-
-                    var delBtn = document.createElement("button");
-                    delBtn.type = "button";
-                    delBtn.className = "btn btn-danger";
-                    delBtn.textContent = "حذف";
-                    delBtn.addEventListener("click", function() {
-                        list.splice(idx, 1);
-                        renderTasks();
-                        safeSave();
-                    });
-
-                    top.appendChild(editInp);
-                    top.appendChild(delBtn);
-                } else {
-                    var titleEl = document.createElement("div");
-                    titleEl.className = "task-title";
-                    titleEl.textContent = (idx + 1) + ". " + item.title;
-
-                    var marks = document.createElement("div");
-                    marks.className = "marks";
-
-                    var okBtn = document.createElement("button");
-                    okBtn.type = "button";
-                    okBtn.className = "mark-btn" + (item.status === "صح" ? " ok" : "");
-                    okBtn.textContent = "✓ صح";
-                    okBtn.addEventListener("click", function() {
-                        list[idx].status = (list[idx].status === "صح") ? "" : "صح";
-                        renderTasks();
-                        safeSave();
-                    });
-
-                    var noBtn = document.createElement("button");
-                    noBtn.type = "button";
-                    noBtn.className = "mark-btn" + (item.status === "خطأ" ? " no" : "");
-                    noBtn.textContent = "✗ خطأ";
-                    noBtn.addEventListener("click", function() {
-                        list[idx].status = (list[idx].status === "خطأ") ? "" : "خطأ";
-                        renderTasks();
-                        safeSave();
-                    });
-
-                    marks.appendChild(okBtn);
-                    marks.appendChild(noBtn);
-                    top.appendChild(titleEl);
-                    top.appendChild(marks);
-                }
-
-                var cInp = document.createElement("input");
-                cInp.type = "text";
-                cInp.placeholder = "كومنت (سبب عدم التنفيذ أو ملاحظة)...";
-                cInp.value = item.comment || "";
-                cInp.addEventListener("input", function() {
-                    list[idx].comment = cInp.value;
-                    safeSave();
+            if (currentRole === "admin") {
+                const editInp = document.createElement("input");
+                editInp.type = "text";
+                editInp.value = item.title;
+                editInp.style.flex = "1";
+                editInp.addEventListener("input", () => {
+                    list[idx].title = editInp.value;
+                    scheduleAutoSave();
                 });
 
-                card.appendChild(top);
-                card.appendChild(cInp);
-                box.appendChild(card);
-            })(i);
-        }
+                const delBtn = document.createElement("button");
+                delBtn.type = "button";
+                delBtn.className = "btn btn-danger";
+                delBtn.textContent = "حذف";
+                delBtn.addEventListener("click", () => {
+                    list.splice(idx, 1);
+                    renderTasks();
+                    scheduleAutoSave();
+                });
+
+                top.append(editInp, delBtn);
+            } else {
+                const titleEl = document.createElement("div");
+                titleEl.className = "task-title";
+                titleEl.textContent = (idx + 1) + ". " + item.title;
+
+                const marks = document.createElement("div");
+                marks.className = "marks";
+
+                const okBtn = document.createElement("button");
+                okBtn.type = "button";
+                okBtn.className = "mark-btn" + (item.status === "صح" ? " ok" : "");
+                okBtn.textContent = "✓ صح";
+                okBtn.addEventListener("click", () => {
+                    list[idx].status = list[idx].status === "صح" ? "" : "صح";
+                    renderTasks();
+                    scheduleAutoSave();
+                });
+
+                const noBtn = document.createElement("button");
+                noBtn.type = "button";
+                noBtn.className = "mark-btn" + (item.status === "خطأ" ? " no" : "");
+                noBtn.textContent = "✗ خطأ";
+                noBtn.addEventListener("click", () => {
+                    list[idx].status = list[idx].status === "خطأ" ? "" : "خطأ";
+                    renderTasks();
+                    scheduleAutoSave();
+                });
+
+                marks.append(okBtn, noBtn);
+                top.append(titleEl, marks);
+            }
+
+            const cInp = document.createElement("input");
+            cInp.type = "text";
+            cInp.placeholder = "كومنت (سبب عدم التنفيذ أو ملاحظة)...";
+            cInp.value = item.comment || "";
+            cInp.addEventListener("input", () => {
+                list[idx].comment = cInp.value;
+                scheduleAutoSave();
+            });
+
+            card.append(top, cInp);
+            box.appendChild(card);
+        });
     }
 
     function renderTasks() {
@@ -941,33 +1091,71 @@
     }
 
     function calcScores() {
-        var scs = document.querySelectorAll(".sc");
-        var sum = 0;
-        for (var j = 0; j < scs.length; j++) sum += (Number(scs[j].value) || 0);
+        const scs = document.querySelectorAll(".sc");
+        let sum = 0;
+        scs.forEach(i => { sum += Number(i.value) || 0; });
         document.getElementById("totalText").textContent = sum + " / 100";
     }
 
-    function collectFullReportData() {
-        var barista = document.getElementById("baristaName").value || "غير محدد";
-        var evalDate = document.getElementById("evalDate").value || "غير محدد";
-        var costControl = document.getElementById("costControl").value || "غير محدد";
-        var totalScore = document.getElementById("totalText").textContent;
+    function appendOrderRow(data = {}) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td><input type="text" placeholder="مثال: لبن / بن" value="${data.item || ""}"></td>
+            <td><input type="text" placeholder="الكمية" value="${data.qty || ""}"></td>
+            <td>
+                <select>
+                    <option value="كيلو" ${data.unit === "كيلو" ? "selected" : ""}>كيلو</option>
+                    <option value="كرتونة" ${data.unit === "كرتونة" ? "selected" : ""}>كرتونة</option>
+                    <option value="لتر" ${data.unit === "لتر" ? "selected" : ""}>لتر</option>
+                    <option value="علبة / زجاجة" ${data.unit === "علبة / زجاجة" ? "selected" : ""}>علبة / زجاجة</option>
+                    <option value="قطعة / باكيت" ${data.unit === "قطعة / باكيت" ? "selected" : ""}>قطعة / باكيت</option>
+                </select>
+            </td>
+            <td>
+                <select>
+                    <option value="مطلوب" ${data.status === "مطلوب" ? "selected" : ""}>مطلوب</option>
+                    <option value="تم الطلب" ${data.status === "تم الطلب" ? "selected" : ""}>تم الطلب</option>
+                    <option value="تم الاستلام" ${data.status === "تم الاستلام" ? "selected" : ""}>تم الاستلام</option>
+                </select>
+            </td>
+            <td><input type="text" placeholder="ملاحظات" value="${data.notes || ""}"></td>
+        `;
+        document.getElementById("orderTable").appendChild(tr);
+    }
 
-        var invItems = [];
-        document.querySelectorAll("#invTable tr.inv-item-row").forEach(function(tr) {
-            var name = tr.querySelector(".inv-name").value.trim();
-            var req = tr.querySelector(".req").value;
-            var cur = tr.querySelector(".cur").value;
-            var diff = tr.querySelector(".diff").textContent;
+    function appendShortRow(data = {}) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td><input type="text" value="${data.item || ""}"></td><td><input type="text" value="${data.qty || ""}"></td><td><input type="text" value="${data.notes || ""}"></td>`;
+        document.getElementById("shortTable").appendChild(tr);
+    }
+
+    function appendWasteRow(data = {}) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td><input type="text" value="${data.item || ""}"></td><td><input type="text" value="${data.qty || ""}"></td><td><input type="text" value="${data.reason || ""}"></td><td><input type="text" value="${data.cost || ""}"></td>`;
+        document.getElementById("wasteTable").appendChild(tr);
+    }
+
+    function collectFullReportData() {
+        const barista = document.getElementById("baristaName").value || "غير محدد";
+        const evalDate = document.getElementById("evalDate").value || "غير محدد";
+        const costControl = document.getElementById("costControl").value || "غير محدد";
+        const totalScore = document.getElementById("totalText").textContent;
+
+        const invItems = [];
+        document.querySelectorAll("#invTable tr.inv-item-row").forEach(tr => {
+            const name = tr.querySelector(".inv-name").value.trim();
+            const req = tr.querySelector(".req").value;
+            const cur = tr.querySelector(".cur").value;
+            const diff = tr.querySelector(".diff").textContent;
             if (name || req !== "" || cur !== "") {
-                invItems.push({ name: name || "صنف", req: req || "0", cur: cur || "0", diff: diff });
+                invItems.push({ name: name || "صنف", req: req || "0", cur: cur || "0", diff });
             }
         });
 
-        var orders = [];
-        document.querySelectorAll("#orderTable tr").forEach(function(tr) {
-            var inps = tr.querySelectorAll("input");
-            var sels = tr.querySelectorAll("select");
+        const orders = [];
+        document.querySelectorAll("#orderTable tr").forEach(tr => {
+            const inps = tr.querySelectorAll("input");
+            const sels = tr.querySelectorAll("select");
             if (inps.length && (inps[0].value.trim() || inps[1].value.trim())) {
                 orders.push({
                     item: inps[0].value.trim() || "-",
@@ -979,17 +1167,17 @@
             }
         });
 
-        var shortages = [];
-        document.querySelectorAll("#shortTable tr").forEach(function(tr) {
-            var inps = tr.querySelectorAll("input");
+        const shortages = [];
+        document.querySelectorAll("#shortTable tr").forEach(tr => {
+            const inps = tr.querySelectorAll("input");
             if (inps.length && (inps[0].value.trim() || inps[1].value.trim() || inps[2].value.trim())) {
                 shortages.push({ item: inps[0].value.trim() || "-", qty: inps[1].value.trim() || "-", notes: inps[2].value.trim() || "" });
             }
         });
 
-        var wastes = [];
-        document.querySelectorAll("#wasteTable tr").forEach(function(tr) {
-            var inps = tr.querySelectorAll("input");
+        const wastes = [];
+        document.querySelectorAll("#wasteTable tr").forEach(tr => {
+            const inps = tr.querySelectorAll("input");
             if (inps.length && (inps[0].value.trim() || inps[1].value.trim() || inps[2].value.trim() || inps[3].value.trim())) {
                 wastes.push({
                     item: inps[0].value.trim() || "-",
@@ -1001,24 +1189,18 @@
         });
 
         return {
-            barista: barista,
-            evalDate: evalDate,
-            costControl: costControl,
-            totalScore: totalScore,
+            barista, evalDate, costControl, totalScore,
             openingTasks: appData.openingTasks,
             closingTasks: appData.closingTasks,
-            invItems: invItems,
-            orders: orders,
-            shortages: shortages,
-            wastes: wastes,
+            invItems, orders, shortages, wastes,
             customCategories: appData.customCategories,
             headNotes: appData.headNotes
         };
     }
 
     function renderFullAdminReport() {
-        var r = collectFullReportData();
-        var html = "";
+        const r = collectFullReportData();
+        let html = "";
 
         html += '<div class="report-card"><h4>📌 ملخص الشيفت والتقييم</h4><ul class="report-list">';
         html += '<li><strong>الباريستا:</strong> ' + r.barista + '</li>';
@@ -1030,28 +1212,28 @@
         html += '</ul></div>';
 
         html += '<div class="report-card"><h4>🌅 مهام Opening</h4><ul class="report-list">';
-        r.openingTasks.forEach(function(t) {
+        r.openingTasks.forEach(t => {
             html += '<li>' + t.title + ' — <strong>' + (t.status || "لم يحدد") + '</strong>' + (t.comment ? ' (كومنت: ' + t.comment + ')' : '') + '</li>';
         });
         html += '</ul></div>';
 
         html += '<div class="report-card"><h4>🌙 مهام Closing</h4><ul class="report-list">';
-        r.closingTasks.forEach(function(t) {
+        r.closingTasks.forEach(t => {
             html += '<li>' + t.title + ' — <strong>' + (t.status || "لم يحدد") + '</strong>' + (t.comment ? ' (كومنت: ' + t.comment + ')' : '') + '</li>';
         });
         html += '</ul></div>';
 
         html += '<div class="report-card"><h4>📦 الجرد (' + r.invItems.length + ' صنف مدخل)</h4><ul class="report-list">';
         if (!r.invItems.length) html += '<li>لا توجد أصناف مدخلة بكميات بعد.</li>';
-        r.invItems.forEach(function(it) {
+        r.invItems.forEach(it => {
             html += '<li>' + it.name + ' | مطلوب: ' + it.req + ' | موجود: ' + it.cur + ' | فرق: <strong>' + it.diff + '</strong></li>';
         });
         html += '</ul></div>';
 
         html += '<div class="report-card"><h4>🚚 الطلبية (' + r.orders.length + ') — 📉 النواقص (' + r.shortages.length + ') — 🗑️ الهالك (' + r.wastes.length + ')</h4><ul class="report-list">';
-        r.orders.forEach(function(o) { html += '<li>طلبية: ' + o.item + ' (' + o.qty + ' ' + o.unit + ') — ' + o.status + (o.notes ? ' — ' + o.notes : '') + '</li>'; });
-        r.shortages.forEach(function(s) { html += '<li>نواقص: ' + s.item + ' (' + s.qty + ')' + (s.notes ? ' — ' + s.notes : '') + '</li>'; });
-        r.wastes.forEach(function(w) { html += '<li>هالك: ' + w.item + ' (' + w.qty + ') — السبب: ' + w.reason + ' — التكلفة: ' + w.cost + '</li>'; });
+        r.orders.forEach(o => { html += '<li>طلبية: ' + o.item + ' (' + o.qty + ' ' + o.unit + ') — ' + o.status + (o.notes ? ' — ' + o.notes : '') + '</li>'; });
+        r.shortages.forEach(s => { html += '<li>نواقص: ' + s.item + ' (' + s.qty + ')' + (s.notes ? ' — ' + s.notes : '') + '</li>'; });
+        r.wastes.forEach(w => { html += '<li>هالك: ' + w.item + ' (' + w.qty + ') — السبب: ' + w.reason + ' — التكلفة: ' + w.cost + '</li>'; });
         if (!r.orders.length && !r.shortages.length && !r.wastes.length) html += '<li>لا توجد بنود إضافية مسجلة في الطلبية أو النواقص أو الهالك.</li>';
         html += '</ul></div>';
 
@@ -1059,37 +1241,37 @@
     }
 
     function sendFullReportWhatsapp() {
-        var r = collectFullReportData();
-        var lines = [
+        const r = collectFullReportData();
+        const lines = [
             "📊 *تقرير البار والباريستا الكامل*",
             "👤 الباريستا: " + r.barista,
             "📅 التاريخ: " + r.evalDate,
             "⭐ التقييم: " + r.totalScore,
             "--- مهام Opening ---"
         ];
-        r.openingTasks.forEach(function(t) {
+        r.openingTasks.forEach(t => {
             lines.push("• " + t.title + " [" + (t.status || "-") + "]" + (t.comment ? " - " + t.comment : ""));
         });
         lines.push("--- مهام Closing ---");
-        r.closingTasks.forEach(function(t) {
+        r.closingTasks.forEach(t => {
             lines.push("• " + t.title + " [" + (t.status || "-") + "]" + (t.comment ? " - " + t.comment : ""));
         });
         lines.push("--- الجرد ---");
-        r.invItems.forEach(function(it) {
+        r.invItems.forEach(it => {
             lines.push("• " + it.name + ": مطلوب " + it.req + " | موجود " + it.cur + " | فرق " + it.diff);
         });
         window.open("https://wa.me/?text=" + encodeURIComponent(lines.join("\n")), "_blank");
     }
 
     function sendInventoryPdfToWhatsapp() {
-        var r = collectFullReportData();
-        var lines = [
+        const r = collectFullReportData();
+        const lines = [
             "📦 *تقرير الجرد (PDF)*",
             "👤 الباريستا: " + r.barista,
             "📅 التاريخ: " + r.evalDate,
             "--------------------------"
         ];
-        r.invItems.forEach(function(it) {
+        r.invItems.forEach(it => {
             lines.push("• " + it.name + " | مطلوب: " + it.req + " | موجود: " + it.cur + " | فرق: " + it.diff);
         });
         window.print();
@@ -1097,87 +1279,66 @@
     }
 
     document.getElementById("loginSubmitBtn").addEventListener("click", attemptLogin);
-    document.getElementById("loginPass").addEventListener("keydown", function(e) {
+    document.getElementById("loginPass").addEventListener("keydown", e => {
         if (e.key === "Enter") attemptLogin();
     });
     document.getElementById("logoutBtn").addEventListener("click", logoutToLogin);
 
-    document.getElementById("openSettingsBtn").addEventListener("click", function() {
+    document.getElementById("openSettingsBtn").addEventListener("click", () => {
         syncSettingsInputs();
         renderCustomCategories();
         document.getElementById("reportsPanel").style.display = "none";
         document.getElementById("settingsPanel").style.display = "block";
     });
-    document.getElementById("closeSettingsBtn").addEventListener("click", function() {
+    document.getElementById("closeSettingsBtn").addEventListener("click", () => {
         document.getElementById("settingsPanel").style.display = "none";
     });
     document.getElementById("saveSettingsBtn").addEventListener("click", saveSettingsFromPanel);
 
-    document.getElementById("addCategoryBtn").addEventListener("click", function() {
-        var inp = document.getElementById("newCategoryInput");
-        var cat = (inp.value || "").trim();
+    document.getElementById("addCategoryBtn").addEventListener("click", () => {
+        const inp = document.getElementById("newCategoryInput");
+        const cat = (inp.value || "").trim();
         if (!cat) return;
         appData.customCategories.push(cat);
         inp.value = "";
         renderCustomCategories();
         buildDefaultInventoryTable();
-        safeSave();
+        scheduleAutoSave();
     });
 
-    document.getElementById("openReportsBtn").addEventListener("click", function() {
+    document.getElementById("openReportsBtn").addEventListener("click", () => {
         renderFullAdminReport();
         document.getElementById("settingsPanel").style.display = "none";
         document.getElementById("reportsPanel").style.display = "block";
     });
-    document.getElementById("closeReportsBtn").addEventListener("click", function() {
+    document.getElementById("closeReportsBtn").addEventListener("click", () => {
         document.getElementById("reportsPanel").style.display = "none";
     });
-    document.getElementById("printFullReportBtn").addEventListener("click", function() {
+    document.getElementById("printFullReportBtn").addEventListener("click", () => {
         renderFullAdminReport();
         window.print();
     });
     document.getElementById("sendFullReportWhatsappBtn").addEventListener("click", sendFullReportWhatsapp);
 
-    document.getElementById("addOpenBtn").addEventListener("click", function() { addNewTask("opening"); });
-    document.getElementById("addCloseBtn").addEventListener("click", function() { addNewTask("closing"); });
+    document.getElementById("addOpenBtn").addEventListener("click", () => addNewTask("opening"));
+    document.getElementById("addCloseBtn").addEventListener("click", () => addNewTask("closing"));
     document.getElementById("sendInvWhatsappPdfBtn").addEventListener("click", sendInventoryPdfToWhatsapp);
 
-    document.getElementById("moreInvBtn").addEventListener("click", function() {
-        appendInventoryItemRow("", {});
-    });
+    document.getElementById("moreInvBtn").addEventListener("click", () => appendInventoryItemRow("", {}));
+    document.getElementById("moreOrderBtn").addEventListener("click", () => { appendOrderRow({}); scheduleAutoSave(); });
+    document.getElementById("moreShortBtn").addEventListener("click", () => { appendShortRow({}); scheduleAutoSave(); });
+    document.getElementById("moreWasteBtn").addEventListener("click", () => { appendWasteRow({}); scheduleAutoSave(); });
 
-    document.getElementById("moreOrderBtn").addEventListener("click", function() {
-        var tr = document.createElement("tr");
-        tr.innerHTML = '<td><input type="text" placeholder="اسم الصنف"></td><td><input type="text" placeholder="الكمية"></td><td><select><option value="كيلو">كيلو</option><option value="كرتونة">كرتونة</option><option value="لتر">لتر</option><option value="علبة / زجاجة">علبة / زجاجة</option><option value="قطعة / باكيت">قطعة / باكيت</option></select></td><td><select><option value="مطلوب">مطلوب</option><option value="تم الطلب">تم الطلب</option><option value="تم الاستلام">تم الاستلام</option></select></td><td><input type="text" placeholder="ملاحظات"></td>';
-        document.getElementById("orderTable").appendChild(tr);
-    });
-
-    document.getElementById("moreShortBtn").addEventListener("click", function() {
-        var tr = document.createElement("tr");
-        tr.innerHTML = '<td><input type="text"></td><td><input type="text"></td><td><input type="text"></td>';
-        document.getElementById("shortTable").appendChild(tr);
-    });
-
-    document.getElementById("moreWasteBtn").addEventListener("click", function() {
-        var tr = document.createElement("tr");
-        tr.innerHTML = '<td><input type="text"></td><td><input type="text"></td><td><input type="text"></td><td><input type="text"></td>';
-        document.getElementById("wasteTable").appendChild(tr);
-    });
-
-    document.addEventListener("input", function() {
+    document.addEventListener("input", () => {
         calcScores();
-        safeSave();
+        scheduleAutoSave();
     });
-    document.addEventListener("change", function() {
+    document.addEventListener("change", () => {
         calcScores();
-        safeSave();
+        scheduleAutoSave();
     });
 
-    safeLoad();
-    document.getElementById("baristaName").value = appData.baristaName;
-    document.getElementById("evalDate").value = appData.evalDate;
-    document.getElementById("costControl").value = appData.costControl;
-})();
+    loadInitialData();
 </script>
 </body>
 </html>

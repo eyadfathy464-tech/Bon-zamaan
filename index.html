@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>نظام متابعة البار والباريستا</title>
+    <style>
+        * { box-sizing: border-box; touch-action: manipulation; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+            background: #f4f1ea;
+            margin: 0;
+            padding: 14px;
+            color: #2c1e1c;
+        }
+        .box {
+            max-width: 1150px;
+            margin: auto;
+            background: #fff;
+            padding: 18px;
+            border-radius: 12px;
+            box-shadow: 0 3px 12px rgba(0,0,0,0.08);
+        }
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            border-bottom: 2px solid #4a2c2a;
+            padding-bottom: 12px;
+            margin-bottom: 14px;
+        }
+        h1, h2, h3 { color: #4a2c2a; margin: 0; }
+        h2 {
+            font-size: 1.15rem;
+            border-bottom: 1.5px solid #d7ccc8;
+            padding-bottom: 6px;
+            margin: 22px 0 12px;
+        }
+        .controls {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+        .btn {
+            background: #4a2c2a;
+            color: #fff;
+            border: none;
+            padding: 10px 14px;
+            border-radius: 7px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 0.9rem;
+        }
+        .btn-admin { background: #1565c0; }
+        .btn-danger { background: #c62828; padding: 6px 10px; font-size: 0.82rem; }
+        .status {
+            background: #e8f5e9;
+            color: #2e7d32;
+            padding: 7px 12px;
+            border-radius: 20px;
+            font-weight: bold;
+            font-size: 0.85rem;
+        }
+        .banner {
+            background: #eef6ff;
+            border: 1px solid #bbdefb;
+            color: #0d47a1;
+            padding: 10px 14px;
+            border-radius: 8px;
+            margin-bottom: 14px;
+            font-size: 0.9rem;
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 12px;
+        }
+        label { font-weight: bold; display: block; margin-bottom: 4px; font-size: 0.88rem; color: #4a2c2a; }
+        input, select {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #bcaaa4;
+            border-radius: 6px;
+            font-size: 0.92rem;
+            background: #fff;
+        }
+        .tasks-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+            gap: 16px;
+        }
+        .task-card {
+            background: #faf8f5;
+            border: 1px solid #d7ccc8;
+            border-radius: 10px;
+            padding: 14px;
+        }
+        .task-card h3 { margin-bottom: 10px; font-size: 1.05rem; }
+        .admin-bar {
+            display: none;
+            gap: 8px;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+        }
+        .admin-bar input { flex: 1 1 180px; }
+        .task-item {
+            background: #fff;
+            border: 1px solid #e0d6d1;
+            border-radius: 8px;
+            padding: 10px;
+            margin-bottom: 10px;
+        }
+        .task-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-bottom: 8px;
+        }
+        .task-title { font-weight: bold; flex: 1; font-size: 0.94rem; }
+        .marks { display: flex; gap: 6px; }
+        .mark-btn {
+            padding: 6px 10px;
+            border-radius: 6px;
+            border: 1px solid #bbb;
+            background: #f5f5f5;
+            color: #333;
+            font-weight: bold;
+            cursor: pointer;
+            font-size: 0.84rem;
+        }
+        .mark-btn.ok { background: #2e7d32; border-color: #2e7d32; color: #fff; }
+        .mark-btn.no { background: #c62828; border-color: #c62828; color: #fff; }
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; margin-top: 8px; min-width: 560px; }
+        th, td { border: 1px solid #d7ccc8; padding: 7px; text-align: center; }
+        th { background: #4a2c2a; color: #fff; font-size: 0.88rem; }
+        .total {
+            background: #4a2c2a;
+            color: #fff;
+            padding: 14px;
+            border-radius: 8px;
+            font-size: 1.1rem;
+            font-weight: bold;
+            margin-top: 15px;
+            display: flex;
+            justify-content: space-between;
+        }
+    </style>
+</head>
+<body>
+
+<div class="box">
+    <header>
+        <h1>☕ نظام متابعة البار والباريستا</h1>
+        <div class="controls">
+            <button type="button" id="roleToggleBtn" class="btn btn-admin">🔧 الدخول لوضع الأدمن</button>
+            <div id="status" class="status">✓ جاهز للتشغيل</div>
+        </div>
+    </header>
+
+    <div id="roleBanner" class="banner">
+        الوضع الحالي: <strong>وضع الباريستا</strong> — المهام المحددة من الأدمن تظهر لك لتعليم <strong>صح</strong> أو <strong>خطأ</strong> مع كتابة <strong>كومنت</strong>.
+    </div>
+
+    <div class="grid">
+        <div>
+            <label>اسم الباريستا:</label>
+            <input type="text" id="baristaName" placeholder="اكتب اسم الباريستا">
+        </div>
+        <div>
+            <label>التاريخ / الفترة:</label>
+            <input type="date" id="evalDate">
+        </div>
+        <div>
+            <label>كوست كونترول / هدر التشغيل عالريسبي:</label>
+            <input type="text" id="costControl" placeholder="النسبة أو القيمة">
+        </div>
+    </div>
+
+    <h2>✅ مهام الشيفت (Opening & Closing)</h2>
+    <div class="tasks-grid">
+        <div class="task-card">
+            <h3>🌅 مهام Opening</h3>
+            <div id="adminOpenBar" class="admin-bar">
+                <input type="text" id="newOpenText" placeholder="اكتب مهمة Opening جديدة...">
+                <button type="button" id="addOpenBtn" class="btn btn-admin">+ إضافة</button>
+            </div>
+            <div id="openTasksBox"></div>
+        </div>
+
+        <div class="task-card">
+            <h3>🌙 مهام Closing</h3>
+            <div id="adminCloseBar" class="admin-bar">
+                <input type="text" id="newCloseText" placeholder="اكتب مهمة Closing جديدة...">
+                <button type="button" id="addCloseBtn" class="btn btn-admin">+ إضافة</button>
+            </div>
+            <div id="closeTasksBox"></div>
+        </div>
+    </div>
+
+    <h2>📦 الجرد (اسم الخامة - المطلوب - الموجود)</h2>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr><th>اسم الخامة</th><th>المطلوب</th><th>الموجود</th><th>الفرق</th></tr>
+            </thead>
+            <tbody id="invTable">
+                <tr><td><input type="text" placeholder="اسم الخامة"></td><td><input type="number" class="req"></td><td><input type="number" class="cur"></td><td class="diff">-</td></tr>
+                <tr><td><input type="text" placeholder="اسم الخامة"></td><td><input type="number" class="req"></td><td><input type="number" class="cur"></td><td class="diff">-</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <button type="button" id="moreInvBtn" class="btn">+ صف جرد إضافي</button>
+
+    <h2>🚚 الطلبية (طلبية خامات ومستلزمات العمل)</h2>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr><th>اسم الصنف المطلوب</th><th>الكمية</th><th>الوحدة</th><th>الحالة</th><th>ملاحظات</th></tr>
+            </thead>
+            <tbody id="orderTable">
+                <tr>
+                    <td><input type="text" placeholder="مثال: لبن / بن"></td>
+                    <td><input type="text" placeholder="الكمية"></td>
+                    <td>
+                        <select>
+                            <option value="كيلو">كيلو</option>
+                            <option value="كرتونة">كرتونة</option>
+                            <option value="لتر">لتر</option>
+                            <option value="علبة / زجاجة">علبة / زجاجة</option>
+                            <option value="قطعة / باكيت">قطعة / باكيت</option>
+                        </select>
+                    </td>
+                    <td>
+                        <select>
+                            <option value="مطلوب">مطلوب</option>
+                            <option value="تم الطلب">تم الطلب</option>
+                            <option value="تم الاستلام">تم الاستلام</option>
+                        </select>
+                    </td>
+                    <td><input type="text" placeholder="ملاحظات"></td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    <button type="button" id="moreOrderBtn" class="btn">+ صنف طلبية إضافي</button>
+
+    <h2>📉 نواقص البار</h2>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr><th>الصنف الناقص</th><th>الكمية</th><th>ملاحظات</th></tr>
+            </thead>
+            <tbody id="shortTable">
+                <tr><td><input type="text"></td><td><input type="text"></td><td><input type="text"></td></tr>
+            </tbody>
+        </table>
+    </div>
+    <button type="button" id="moreShortBtn" class="btn">+ نقص إضافي</button>
+
+    <h2>🗑️ الهالك</h2>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr><th>الصنف</th><th>الكمية</th><th>السبب</th><th>التكلفة</th></tr>
+            </thead>
+            <tbody id="wasteTable">
+                <tr><td><input type="text"></td><td><input type="text"></td><td><input type="text"></td><td><input type="text"></td></tr>
+            </tbody>
+        </table>
+    </div>
+    <button type="button" id="moreWasteBtn" class="btn">+ هالك إضافي</button>
+
+    <h2>📊 تقييم الباريستا (من 100)</h2>
+    <div class="grid">
+        <div><label>عدم التأخير والالتزام (20):</label><input type="number" class="sc" value="20" max="20"></div>
+        <div><label>عدم تكرار الأغلاط (20):</label><input type="number" class="sc" value="20" max="20"></div>
+        <div><label>تركيز الباريستا في الشفت (10):</label><input type="number" class="sc" value="10" max="10"></div>
+        <div><label>تحمل الضغط (20):</label><input type="number" class="sc" value="20" max="20"></div>
+        <div><label>تطبيق معايير الخامات والريسبي (30):</label><input type="number" class="sc" value="30" max="30"></div>
+    </div>
+    <div class="total">
+        <span>إجمالي تقييم الباريستا:</span>
+        <span id="totalText">100 / 100</span>
+    </div>
+</div>
+
+<script>
+(function() {
+    var memoryStore = null;
+    var role = "barista";
+    var lastTapTime = 0;
+
+    var appData = {
+        baristaName: "",
+        evalDate: "",
+        costControl: "",
+        openingTasks: [
+            { title: "تشغيل ماكينة الإسبريسو وضبط الحرارة والضغط", status: "", comment: "" },
+            { title: "معايرة طاحونة البن وتجهيز اللبن والثلج", status: "", comment: "" }
+        ],
+        closingTasks: [
+            { title: "عمل Backflush وتنظيف جروب الماكينة والستيم واند", status: "", comment: "" },
+            { title: "جرد البار وتحديد النواقص والهالك وتغطية الخامات", status: "", comment: "" }
+        ]
+    };
+
+    function safeSave() {
+        appData.baristaName = document.getElementById("baristaName").value;
+        appData.evalDate = document.getElementById("evalDate").value;
+        appData.costControl = document.getElementById("costControl").value;
+        memoryStore = JSON.stringify(appData);
+        try {
+            if (window.localStorage) {
+                window.localStorage.setItem("bar_system_v3", memoryStore);
+            }
+        } catch (e) {}
+        document.getElementById("status").textContent = "✓ تم التحديث";
+    }
+
+    function safeLoad() {
+        var raw = memoryStore;
+        try {
+            if (!raw && window.localStorage) {
+                raw = window.localStorage.getItem("bar_system_v3");
+            }
+        } catch (e) {}
+        if (!raw) return;
+        try {
+            var parsed = JSON.parse(raw);
+            if (parsed) {
+                appData.baristaName = parsed.baristaName || "";
+                appData.evalDate = parsed.evalDate || "";
+                appData.costControl = parsed.costControl || "";
+                if (Array.isArray(parsed.openingTasks)) appData.openingTasks = parsed.openingTasks;
+                if (Array.isArray(parsed.closingTasks)) appData.closingTasks = parsed.closingTasks;
+            }
+        } catch (e) {}
+    }
+
+    function handleRoleSwitch() {
+        var now = Date.now();
+        if (now - lastTapTime < 250) return;
+        lastTapTime = now;
+
+        role = (role === "barista") ? "admin" : "barista";
+        renderUI();
+    }
+
+    function addNewTask(type) {
+        var inp = document.getElementById(type === "opening" ? "newOpenText" : "newCloseText");
+        var val = (inp.value || "").trim();
+        if (!val) return;
+        var list = (type === "opening") ? appData.openingTasks : appData.closingTasks;
+        list.push({ title: val, status: "", comment: "" });
+        inp.value = "";
+        renderTasks();
+        safeSave();
+    }
+
+    function buildTaskBox(type, boxId) {
+        var list = (type === "opening") ? appData.openingTasks : appData.closingTasks;
+        var box = document.getElementById(boxId);
+        box.innerHTML = "";
+
+        if (!list.length) {
+            box.innerHTML = "<div style='color:#777;font-size:0.9rem;'>لا توجد مهام حالياً.</div>";
+            return;
+        }
+
+        for (var i = 0; i < list.length; i++) {
+            (function(idx) {
+                var item = list[idx];
+                var card = document.createElement("div");
+                card.className = "task-item";
+
+                var top = document.createElement("div");
+                top.className = "task-top";
+
+                if (role === "admin") {
+                    var editInp = document.createElement("input");
+                    editInp.type = "text";
+                    editInp.value = item.title;
+                    editInp.style.flex = "1";
+                    editInp.addEventListener("input", function() {
+                        list[idx].title = editInp.value;
+                        safeSave();
+                    });
+
+                    var delBtn = document.createElement("button");
+                    delBtn.type = "button";
+                    delBtn.className = "btn btn-danger";
+                    delBtn.textContent = "حذف";
+                    delBtn.addEventListener("click", function() {
+                        list.splice(idx, 1);
+                        renderTasks();
+                        safeSave();
+                    });
+
+                    top.appendChild(editInp);
+                    top.appendChild(delBtn);
+                } else {
+                    var titleEl = document.createElement("div");
+                    titleEl.className = "task-title";
+                    titleEl.textContent = (idx + 1) + ". " + item.title;
+
+                    var marks = document.createElement("div");
+                    marks.className = "marks";
+
+                    var okBtn = document.createElement("button");
+                    okBtn.type = "button";
+                    okBtn.className = "mark-btn" + (item.status === "صح" ? " ok" : "");
+                    okBtn.textContent = "✓ صح";
+                    okBtn.addEventListener("click", function() {
+                        list[idx].status = (list[idx].status === "صح") ? "" : "صح";
+                        renderTasks();
+                        safeSave();
+                    });
+
+                    var noBtn = document.createElement("button");
+                    noBtn.type = "button";
+                    noBtn.className = "mark-btn" + (item.status === "خطأ" ? " no" : "");
+                    noBtn.textContent = "✗ خطأ";
+                    noBtn.addEventListener("click", function() {
+                        list[idx].status = (list[idx].status === "خطأ") ? "" : "خطأ";
+                        renderTasks();
+                        safeSave();
+                    });
+
+                    marks.appendChild(okBtn);
+                    marks.appendChild(noBtn);
+                    top.appendChild(titleEl);
+                    top.appendChild(marks);
+                }
+
+                var cInp = document.createElement("input");
+                cInp.type = "text";
+                cInp.placeholder = "كومنت (سبب عدم التنفيذ أو ملاحظة)...";
+                cInp.value = item.comment || "";
+                cInp.addEventListener("input", function() {
+                    list[idx].comment = cInp.value;
+                    safeSave();
+                });
+
+                card.appendChild(top);
+                card.appendChild(cInp);
+                box.appendChild(card);
+            })(i);
+        }
+    }
+
+    function renderTasks() {
+        buildTaskBox("opening", "openTasksBox");
+        buildTaskBox("closing", "closeTasksBox");
+    }
+
+    function renderUI() {
+        var btn = document.getElementById("roleToggleBtn");
+        var banner = document.getElementById("roleBanner");
+        var openBar = document.getElementById("adminOpenBar");
+        var closeBar = document.getElementById("adminCloseBar");
+
+        if (role === "admin") {
+            btn.textContent = "☕ الرجوع لوضع الباريستا";
+            btn.className = "btn";
+            banner.innerHTML = "الوضع الحالي: <strong>وضع الأدمن</strong> — أضف أو عدّل أو احذف مهام Opening و Closing التي تظهر للباريستا.";
+            openBar.style.display = "flex";
+            closeBar.style.display = "flex";
+        } else {
+            btn.textContent = "🔧 الدخول لوضع الأدمن";
+            btn.className = "btn btn-admin";
+            banner.innerHTML = "الوضع الحالي: <strong>وضع الباريستا</strong> — المهام المحددة من الأدمن تظهر لك لتعليم <strong>صح</strong> أو <strong>خطأ</strong> مع كتابة <strong>كومنت</strong>.";
+            openBar.style.display = "none";
+            closeBar.style.display = "none";
+        }
+        renderTasks();
+    }
+
+    function calcAll() {
+        var rows = document.querySelectorAll("#invTable tr");
+        for (var i = 0; i < rows.length; i++) {
+            var req = rows[i].querySelector(".req");
+            var cur = rows[i].querySelector(".cur");
+            var diff = rows[i].querySelector(".diff");
+            if (req && cur && diff) {
+                if (req.value === "" && cur.value === "") diff.textContent = "-";
+                else diff.textContent = (Number(cur.value) || 0) - (Number(req.value) || 0);
+            }
+        }
+        var scs = document.querySelectorAll(".sc");
+        var sum = 0;
+        for (var j = 0; j < scs.length; j++) sum += (Number(scs[j].value) || 0);
+        document.getElementById("totalText").textContent = sum + " / 100";
+    }
+
+    var roleBtn = document.getElementById("roleToggleBtn");
+    roleBtn.addEventListener("click", handleRoleSwitch);
+    roleBtn.addEventListener("touchend", function(e) {
+        e.preventDefault();
+        handleRoleSwitch();
+    }, { passive: false });
+
+    document.getElementById("addOpenBtn").addEventListener("click", function() { addNewTask("opening"); });
+    document.getElementById("addCloseBtn").addEventListener("click", function() { addNewTask("closing"); });
+
+    document.getElementById("moreInvBtn").addEventListener("click", function() {
+        var tr = document.createElement("tr");
+        tr.innerHTML = '<td><input type="text" placeholder="اسم الخامة"></td><td><input type="number" class="req"></td><td><input type="number" class="cur"></td><td class="diff">-</td>';
+        document.getElementById("invTable").appendChild(tr);
+        calcAll();
+    });
+
+    document.getElementById("moreOrderBtn").addEventListener("click", function() {
+        var tr = document.createElement("tr");
+        tr.innerHTML = '<td><input type="text" placeholder="اسم الصنف"></td><td><input type="text" placeholder="الكمية"></td><td><select><option value="كيلو">كيلو</option><option value="كرتونة">كرتونة</option><option value="لتر">لتر</option><option value="علبة / زجاجة">علبة / زجاجة</option><option value="قطعة / باكيت">قطعة / باكيت</option></select></td><td><select><option value="مطلوب">مطلوب</option><option value="تم الطلب">تم الطلب</option><option value="تم الاستلام">تم الاستلام</option></select></td><td><input type="text" placeholder="ملاحظات"></td>';
+        document.getElementById("orderTable").appendChild(tr);
+    });
+
+    document.getElementById("moreShortBtn").addEventListener("click", function() {
+        var tr = document.createElement("tr");
+        tr.innerHTML = '<td><input type="text"></td><td><input type="text"></td><td><input type="text"></td>';
+        document.getElementById("shortTable").appendChild(tr);
+    });
+
+    document.getElementById("moreWasteBtn").addEventListener("click", function() {
+        var tr = document.createElement("tr");
+        tr.innerHTML = '<td><input type="text"></td><td><input type="text"></td><td><input type="text"></td><td><input type="text"></td>';
+        document.getElementById("wasteTable").appendChild(tr);
+    });
+
+    document.addEventListener("input", function() {
+        calcAll();
+        safeSave();
+    });
+    document.addEventListener("change", function() {
+        calcAll();
+        safeSave();
+    });
+
+    safeLoad();
+    document.getElementById("baristaName").value = appData.baristaName;
+    document.getElementById("evalDate").value = appData.evalDate;
+    document.getElementById("costControl").value = appData.costControl;
+    renderUI();
+    calcAll();
+})();
+</script>
+</body>
+</html>

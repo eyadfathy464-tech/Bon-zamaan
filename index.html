@@ -403,7 +403,7 @@
         <div class="panel-header">
             <h3>📊 التقارير الكاملة لكل ما تم عمله (عرض الأدمن)</h3>
             <div class="controls">
-                <button type="button" id="downloadFullPdfBtn" class="btn btn-pdf">📥 تحميل التقرير PDF</button>
+                <button type="button" id="downloadFullPdfBtn" class="btn btn-pdf">📥 تحميل التقرير PDF (جداول)</button>
                 <button type="button" id="printFullReportBtn" class="btn">🖨️ طباعة</button>
                 <button type="button" id="sendFullReportWhatsappBtn" class="btn btn-whatsapp">📲 إرسال واتساب</button>
                 <button type="button" id="closeReportsBtn" class="btn btn-danger">إغلاق</button>
@@ -468,7 +468,7 @@
         </div>
         <div class="inv-actions">
             <button type="button" id="moreInvBtn" class="btn">+ صف جرد إضافي</button>
-            <button type="button" id="downloadInvPdfBtn" class="btn btn-pdf">📥 تحميل الجرد ملف PDF</button>
+            <button type="button" id="downloadInvPdfBtn" class="btn btn-pdf">📥 تحميل الجرد PDF (جدول)</button>
             <button type="button" id="sendInvWhatsappPdfBtn" class="btn btn-whatsapp">📲 إرسال الجرد واتساب</button>
         </div>
     </div>
@@ -1555,7 +1555,10 @@
         document.getElementById("fullReportContent").innerHTML = html;
     }
 
-    function exportLinesToRealPdf(docTitle, metaLines, sectionBlocks, fileName) {
+    /**
+     * يرسم جداول حقيقية بخانات واضحة وحدود على Canvas ثم يحفظها كملف PDF حقيقي
+     */
+    function exportTablesToRealPdf(docTitle, subtitleText, tableSections, fileName) {
         if (!window.jspdf || !window.jspdf.jsPDF) {
             alert("تعذر تحميل مكتبة PDF، جرب استخدام زر الطباعة.");
             return;
@@ -1563,75 +1566,118 @@
 
         const scale = 2;
         const pageWidthPx = 794;
-        const marginPx = 36;
+        const maxPageHeightPx = 1122;
+        const marginPx = 32;
         const contentWidthPx = pageWidthPx - marginPx * 2;
+        const cellPadX = 8;
+        const cellPadY = 7;
+        const lineHeight = 19;
 
-        const measureCanvas = document.createElement("canvas");
-        const mCtx = measureCanvas.getContext("2d");
-        mCtx.font = "16px 'Segoe UI', Tahoma, Arial, sans-serif";
+        const mCtx = document.createElement("canvas").getContext("2d");
 
-        function wrapLine(text, maxWidth) {
-            const words = String(text || "").split(" ");
-            const lines = [];
-            let current = "";
-            for (const w of words) {
-                const candidate = current ? current + " " + w : w;
-                if (mCtx.measureText(candidate).width <= maxWidth) {
-                    current = candidate;
-                } else {
-                    if (current) lines.push(current);
-                    current = w;
+        function wrapCellText(text, colWidthPx, fontStr) {
+            mCtx.font = fontStr;
+            const avail = Math.max(24, colWidthPx - cellPadX * 2);
+            const rawLines = String(text || "-").split("\n");
+            const out = [];
+            for (const rl of rawLines) {
+                const words = rl.split(" ");
+                let cur = "";
+                for (const w of words) {
+                    const test = cur ? cur + " " + w : w;
+                    if (mCtx.measureText(test).width <= avail) {
+                        cur = test;
+                    } else {
+                        if (cur) out.push(cur);
+                        cur = w;
+                    }
                 }
+                if (cur) out.push(cur);
             }
-            if (current) lines.push(current);
-            return lines.length ? lines : [""];
+            return out.length ? out : ["-"];
         }
 
-        const renderedLines = [];
-        renderedLines.push({ text: docTitle, size: 22, bold: true, color: "#4a2c2a", spaceAfter: 8 });
-        metaLines.forEach(ml => {
-            wrapLine(ml, contentWidthPx).forEach(wl => {
-                renderedLines.push({ text: wl, size: 14, bold: false, color: "#333333", spaceAfter: 4 });
+        // بناء عناصر الصفحة (عناوين وجداول مقسمة لصفوف)
+        const drawUnits = [];
+        drawUnits.push({ type: "title", text: docTitle, height: 34 });
+        if (subtitleText) {
+            drawUnits.push({ type: "subtitle", text: subtitleText, height: 26 });
+        }
+        drawUnits.push({ type: "spacer", height: 10 });
+
+        tableSections.forEach(sec => {
+            const cols = sec.columns; // [{ label, ratio }]
+            const colWidths = cols.map(c => contentWidthPx * c.ratio);
+            const headerFont = "bold 13px 'Segoe UI', Tahoma, Arial, sans-serif";
+            const bodyFont = "13px 'Segoe UI', Tahoma, Arial, sans-serif";
+
+            const headerWrapped = cols.map((c, i) => wrapCellText(c.label, colWidths[i], headerFont));
+            const headerMaxLines = Math.max(...headerWrapped.map(arr => arr.length));
+            const headerHeight = Math.max(30, headerMaxLines * lineHeight + cellPadY * 2);
+
+            drawUnits.push({ type: "section_heading", text: sec.heading, height: 28 });
+            drawUnits.push({
+                type: "table_header",
+                colWidths,
+                wrappedCells: headerWrapped,
+                height: headerHeight,
+                font: headerFont,
+                secHeading: sec.heading
             });
-        });
-        renderedLines.push({ text: "____________________________________________________________", size: 12, bold: false, color: "#bcaaa4", spaceAfter: 12 });
 
-        sectionBlocks.forEach(sec => {
-            renderedLines.push({ text: sec.heading, size: 17, bold: true, color: "#1565c0", spaceAfter: 6 });
-            if (!sec.items.length) {
-                renderedLines.push({ text: "- لا توجد بيانات مسجلة", size: 14, bold: false, color: "#777777", spaceAfter: 8 });
-            } else {
-                sec.items.forEach(it => {
-                    wrapLine("• " + it, contentWidthPx - 10).forEach(wl => {
-                        renderedLines.push({ text: wl, size: 14, bold: false, color: "#222222", spaceAfter: 4 });
-                    });
+            const rowsToDraw = sec.rows.length
+                ? sec.rows
+                : [cols.map((_, idx) => (idx === 0 ? "لا توجد بيانات مسجلة" : "-"))];
+
+            rowsToDraw.forEach((rowCells, rIdx) => {
+                const wrapped = cols.map((_, i) => wrapCellText(rowCells[i] ?? "-", colWidths[i], bodyFont));
+                const maxLines = Math.max(...wrapped.map(arr => arr.length));
+                const rowH = Math.max(28, maxLines * lineHeight + cellPadY * 2);
+                drawUnits.push({
+                    type: "table_row",
+                    colWidths,
+                    wrappedCells: wrapped,
+                    height: rowH,
+                    font: bodyFont,
+                    even: rIdx % 2 === 1,
+                    headerUnit: {
+                        type: "table_header",
+                        colWidths,
+                        wrappedCells: headerWrapped,
+                        height: headerHeight,
+                        font: headerFont,
+                        secHeading: sec.heading
+                    }
                 });
-                renderedLines.push({ text: "", size: 10, bold: false, color: "#ffffff", spaceAfter: 8 });
-            }
+            });
+
+            drawUnits.push({ type: "spacer", height: 14 });
         });
 
-        const maxPageHeightPx = 1122;
-        const usableHeightPx = maxPageHeightPx - marginPx * 2;
-
+        const usableH = maxPageHeightPx - marginPx * 2;
         const pages = [[]];
-        let usedH = 0;
+        let curY = 0;
 
-        renderedLines.forEach(item => {
-            const lineH = item.size * 1.45 + item.spaceAfter;
-            if (usedH + lineH > usableHeightPx && pages[pages.length - 1].length > 0) {
+        for (const unit of drawUnits) {
+            if (curY + unit.height > usableH && pages[pages.length - 1].length > 0) {
                 pages.push([]);
-                usedH = 0;
+                curY = 0;
+                // لو بدأنا صفحة جديدة في منتصف جدول، نكرر رأس الجدول فوق الصف
+                if (unit.type === "table_row" && unit.headerUnit) {
+                    pages[pages.length - 1].push(unit.headerUnit);
+                    curY += unit.headerUnit.height;
+                }
             }
-            pages[pages.length - 1].push(item);
-            usedH += lineH;
-        });
+            pages[pages.length - 1].push(unit);
+            curY += unit.height;
+        }
 
         const { jsPDF } = window.jspdf;
         const pdf = new jsPDF({ orientation: "portrait", unit: "px", format: "a4" });
-        const pdfPageWidth = pdf.internal.pageSize.getWidth();
-        const pdfPageHeight = pdf.internal.pageSize.getHeight();
+        const pdfW = pdf.internal.pageSize.getWidth();
+        const pdfH = pdf.internal.pageSize.getHeight();
 
-        pages.forEach((pageItems, pIdx) => {
+        pages.forEach((pageUnits, pIdx) => {
             if (pIdx > 0) pdf.addPage();
 
             const canvas = document.createElement("canvas");
@@ -1643,19 +1689,61 @@
             ctx.fillStyle = "#ffffff";
             ctx.fillRect(0, 0, pageWidthPx, maxPageHeightPx);
             ctx.direction = "rtl";
-            ctx.textAlign = "right";
             ctx.textBaseline = "top";
 
             let y = marginPx;
-            pageItems.forEach(item => {
-                ctx.font = (item.bold ? "bold " : "") + item.size + "px 'Segoe UI', Tahoma, Arial, sans-serif";
-                ctx.fillStyle = item.color;
-                ctx.fillText(item.text, pageWidthPx - marginPx, y);
-                y += item.size * 1.45 + item.spaceAfter;
+
+            pageUnits.forEach(u => {
+                if (u.type === "title") {
+                    ctx.font = "bold 20px 'Segoe UI', Tahoma, Arial, sans-serif";
+                    ctx.fillStyle = "#4a2c2a";
+                    ctx.textAlign = "right";
+                    ctx.fillText(u.text, pageWidthPx - marginPx, y);
+                } else if (u.type === "subtitle") {
+                    ctx.font = "13px 'Segoe UI', Tahoma, Arial, sans-serif";
+                    ctx.fillStyle = "#5d4037";
+                    ctx.textAlign = "right";
+                    ctx.fillText(u.text, pageWidthPx - marginPx, y + 4);
+                } else if (u.type === "section_heading") {
+                    ctx.font = "bold 15px 'Segoe UI', Tahoma, Arial, sans-serif";
+                    ctx.fillStyle = "#1565c0";
+                    ctx.textAlign = "right";
+                    ctx.fillText(u.text, pageWidthPx - marginPx, y + 5);
+                } else if (u.type === "table_header" || u.type === "table_row") {
+                    const isHeader = u.type === "table_header";
+                    let xRight = pageWidthPx - marginPx;
+
+                    for (let c = 0; c < u.colWidths.length; c++) {
+                        const w = u.colWidths[c];
+                        const xLeft = xRight - w;
+
+                        ctx.fillStyle = isHeader ? "#4a2c2a" : (u.even ? "#faf8f5" : "#ffffff");
+                        ctx.fillRect(xLeft, y, w, u.height);
+
+                        ctx.strokeStyle = "#8d6e63";
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(xLeft, y, w, u.height);
+
+                        ctx.font = u.font;
+                        ctx.fillStyle = isHeader ? "#ffffff" : "#2c1e1c";
+                        ctx.textAlign = "center";
+
+                        const lines = u.wrappedCells[c];
+                        const textBlockH = lines.length * lineHeight;
+                        let ty = y + (u.height - textBlockH) / 2;
+                        for (const ln of lines) {
+                            ctx.fillText(ln, xLeft + w / 2, ty);
+                            ty += lineHeight;
+                        }
+
+                        xRight = xLeft;
+                    }
+                }
+                y += u.height;
             });
 
             const imgData = canvas.toDataURL("image/png", 1.0);
-            pdf.addImage(imgData, "PNG", 0, 0, pdfPageWidth, pdfPageHeight);
+            pdf.addImage(imgData, "PNG", 0, 0, pdfW, pdfH);
         });
 
         pdf.save(fileName);
@@ -1663,55 +1751,96 @@
 
     function downloadFullReportPdf() {
         const r = collectFullReportData();
-        const meta = [
-            "الباريستا: " + r.barista + " | الكود: " + r.sheetKey,
-            "التاريخ: " + r.evalDate + " | التقييم: " + r.totalScore + " | كوست كونترول: " + r.costControl
-        ];
-        const blocks = [
+        const subtitle =
+            "الباريستا: " + r.barista +
+            " | الكود: " + r.sheetKey +
+            " | التاريخ: " + r.evalDate +
+            " | التقييم: " + r.totalScore +
+            " | كوست كونترول: " + r.costControl;
+
+        const sections = [
             {
                 heading: "مهام Opening",
-                items: r.openingTasks.map(t => t.title + " [" + (t.status || "لم يحدد") + "]" + (t.comment ? " - كومنت: " + t.comment : ""))
+                columns: [
+                    { label: "المهمة", ratio: 0.52 },
+                    { label: "الحالة", ratio: 0.16 },
+                    { label: "الكومنت", ratio: 0.32 }
+                ],
+                rows: r.openingTasks.map(t => [t.title, t.status || "لم يحدد", t.comment || "-"])
             },
             {
                 heading: "مهام Closing",
-                items: r.closingTasks.map(t => t.title + " [" + (t.status || "لم يحدد") + "]" + (t.comment ? " - كومنت: " + t.comment : ""))
+                columns: [
+                    { label: "المهمة", ratio: 0.52 },
+                    { label: "الحالة", ratio: 0.16 },
+                    { label: "الكومنت", ratio: 0.32 }
+                ],
+                rows: r.closingTasks.map(t => [t.title, t.status || "لم يحدد", t.comment || "-"])
             },
             {
                 heading: "الجرد",
-                items: r.invItems.map(it => it.name + " | مطلوب: " + it.req + " | موجود: " + it.cur + " | فرق: " + it.diff)
+                columns: [
+                    { label: "اسم الخامة / الصنف", ratio: 0.46 },
+                    { label: "المطلوب", ratio: 0.18 },
+                    { label: "الموجود", ratio: 0.18 },
+                    { label: "الفرق", ratio: 0.18 }
+                ],
+                rows: r.invItems.map(it => [it.name, it.req, it.cur, it.diff])
             },
             {
                 heading: "الطلبية",
-                items: r.orders.map(o => o.item + " (" + o.qty + " " + o.unit + ") - " + o.status + (o.notes ? " - " + o.notes : ""))
+                columns: [
+                    { label: "الصنف", ratio: 0.30 },
+                    { label: "الكمية", ratio: 0.15 },
+                    { label: "الوحدة", ratio: 0.15 },
+                    { label: "الحالة", ratio: 0.16 },
+                    { label: "ملاحظات", ratio: 0.24 }
+                ],
+                rows: r.orders.map(o => [o.item, o.qty, o.unit, o.status, o.notes || "-"])
             },
             {
                 heading: "نواقص البار",
-                items: r.shortages.map(s => s.item + " (" + s.qty + ")" + (s.notes ? " - " + s.notes : ""))
+                columns: [
+                    { label: "الصنف الناقص", ratio: 0.45 },
+                    { label: "الكمية", ratio: 0.20 },
+                    { label: "ملاحظات", ratio: 0.35 }
+                ],
+                rows: r.shortages.map(s => [s.item, s.qty, s.notes || "-"])
             },
             {
                 heading: "الهالك",
-                items: r.wastes.map(w => w.item + " (" + w.qty + ") - السبب: " + w.reason + " - التكلفة: " + w.cost)
+                columns: [
+                    { label: "الصنف", ratio: 0.32 },
+                    { label: "الكمية", ratio: 0.18 },
+                    { label: "السبب", ratio: 0.30 },
+                    { label: "التكلفة", ratio: 0.20 }
+                ],
+                rows: r.wastes.map(w => [w.item, w.qty, w.reason, w.cost])
             }
         ];
 
         const safeFile = "Taqreer-" + sanitizeDocId(r.sheetKey) + "-" + sanitizeDocId(r.evalDate) + ".pdf";
-        exportLinesToRealPdf("تقرير البار والباريستا الكامل", meta, blocks, safeFile);
+        exportTablesToRealPdf("تقرير البار والباريستا الكامل", subtitle, sections, safeFile);
     }
 
     function downloadInventoryPdf() {
         const r = collectFullReportData();
-        const meta = [
-            "الباريستا: " + r.barista + " | الكود: " + r.sheetKey,
-            "التاريخ: " + r.evalDate
-        ];
-        const blocks = [
+        const subtitle = "الباريستا: " + r.barista + " | الكود: " + r.sheetKey + " | التاريخ: " + r.evalDate;
+        const sections = [
             {
-                heading: "أصناف الجرد",
-                items: r.invItems.map(it => it.name + " | مطلوب: " + it.req + " | موجود: " + it.cur + " | فرق: " + it.diff)
+                heading: "جدول جرد البار",
+                columns: [
+                    { label: "اسم الخامة / الصنف", ratio: 0.46 },
+                    { label: "المطلوب", ratio: 0.18 },
+                    { label: "الموجود", ratio: 0.18 },
+                    { label: "الفرق", ratio: 0.18 }
+                ],
+                rows: r.invItems.map(it => [it.name, it.req, it.cur, it.diff])
             }
         ];
+
         const safeFile = "Gard-" + sanitizeDocId(r.sheetKey) + "-" + sanitizeDocId(r.evalDate) + ".pdf";
-        exportLinesToRealPdf("تقرير الجرد اليومي للبار", meta, blocks, safeFile);
+        exportTablesToRealPdf("تقرير الجرد اليومي للبار", subtitle, sections, safeFile);
     }
 
     function sendFullReportWhatsapp() {

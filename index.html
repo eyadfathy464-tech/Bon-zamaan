@@ -232,6 +232,18 @@
             padding-bottom: 10px;
             margin-bottom: 14px;
         }
+        .barista-acc-card {
+            background: #fff;
+            border: 1px solid #d7ccc8;
+            border-radius: 8px;
+            padding: 10px;
+            margin-bottom: 8px;
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+        .barista-acc-card input { flex: 1 1 150px; }
         .custom-cat-list {
             display: flex;
             flex-wrap: wrap;
@@ -280,13 +292,13 @@
 <!-- واجهة تسجيل الدخول -->
 <div id="loginScreen" class="login-box">
     <h1>☕ تسجيل الدخول — نظام البار</h1>
-    <p style="text-align:center; color:#6d4c41; font-size:0.9rem; margin-top:0; margin-bottom:16px;">أدخل بيانات الحساب للمتابعة</p>
+    <p style="text-align:center; color:#6d4c41; font-size:0.9rem; margin-top:0; margin-bottom:16px;">أدخل كود / اسم المستخدم وكلمة المرور</p>
 
-    <div id="loginError" class="login-err">اسم المستخدم أو كلمة المرور غير صحيحة.</div>
+    <div id="loginError" class="login-err">كود المستخدم أو كلمة المرور غير صحيحة.</div>
 
     <div style="margin-bottom:12px;">
-        <label>اسم المستخدم:</label>
-        <input type="text" id="loginUser" placeholder="اكتب اسم المستخدم">
+        <label>كود / اسم المستخدم:</label>
+        <input type="text" id="loginUser" placeholder="مثال: admin أو كود الباريستا">
     </div>
     <div style="margin-bottom:16px;">
         <label>كلمة المرور:</label>
@@ -315,7 +327,7 @@
     <!-- نافذة الإعدادات الخاصة بالأدمن (الهيد) -->
     <div id="settingsPanel" class="panel-modal">
         <div class="panel-header">
-            <h3>⚙️ إعدادات النظام وصلاحيات الهيد</h3>
+            <h3>⚙️ إعدادات النظام وحسابات الباريستا</h3>
             <button type="button" id="closeSettingsBtn" class="btn btn-danger">إغلاق</button>
         </div>
 
@@ -328,17 +340,22 @@
                 <label>باسورد الأدمن (الهيد):</label>
                 <input type="text" id="setAdminPass">
             </div>
-            <div>
-                <label>يوزر الباريستا:</label>
-                <input type="text" id="setBaristaUser">
-            </div>
-            <div>
-                <label>باسورد الباريستا:</label>
-                <input type="text" id="setBaristaPass">
-            </div>
         </div>
 
-        <div style="margin-top:12px;">
+        <div style="margin-top:16px; border-top:1px solid #d7ccc8; padding-top:14px;">
+            <label>👤 حسابات وأكواد الباريستا المستقلة:</label>
+            <div class="grid" style="margin-top:8px;">
+                <div><input type="text" id="newBaristaName" placeholder="اسم الباريستا (مثال: أحمد علي)"></div>
+                <div><input type="text" id="newBaristaCode" placeholder="كود / يوزر الدخول (مثال: b1)"></div>
+                <div><input type="text" id="newBaristaPass" placeholder="كلمة المرور (مثال: 1111)"></div>
+                <div style="display:flex; align-items:flex-end;">
+                    <button type="button" id="addBaristaAccountBtn" class="btn btn-admin" style="width:100%;">+ إضافة حساب باريستا</button>
+                </div>
+            </div>
+            <div id="baristaAccountsList" style="margin-top:10px;"></div>
+        </div>
+
+        <div style="margin-top:14px;">
             <label>إضافة فئة / قسم جديد وحفظه ضمن إعدادات النظام:</label>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
                 <input type="text" id="newCategoryInput" placeholder="مثال: قسم الآيس كوفي / قسم السيرب..." style="flex:1 1 220px;">
@@ -526,7 +543,7 @@
     };
 
     const FIRESTORE_DOC_PATH = ["bar_operations", "main_sheet"];
-    const STORAGE_KEY = "bar_firestore_bon_zamaan_v1";
+    const STORAGE_KEY = "bar_firestore_bon_zamaan_v2";
     const clientId = "client_" + Math.random().toString(36).slice(2, 10);
 
     let db = null;
@@ -538,6 +555,7 @@
     }
 
     let currentRole = null;
+    let activeBaristaAccount = null;
     let saveTimeout = null;
     let unsubscribeSnapshot = null;
 
@@ -604,22 +622,25 @@
     let appData = {
         credentials: {
             adminUser: "admin",
-            adminPass: "1234",
-            baristaUser: "barista",
-            baristaPass: "1111"
+            adminPass: "1234"
         },
+        baristas: [
+            { id: "b1", name: "باريستا 1", code: "b1", pass: "1111" },
+            { id: "b2", name: "باريستا 2", code: "b2", pass: "2222" }
+        ],
         customCategories: [],
         headNotes: "",
         baristaName: "",
+        lastActiveBarista: "",
         evalDate: "",
         costControl: "",
         openingTasks: [
-            { title: "تشغيل ماكينة الإسبريسو وضبط الحرارة والضغط", status: "", comment: "" },
-            { title: "معايرة طاحونة البن وتجهيز اللبن والثلج", status: "", comment: "" }
+            { title: "تشغيل ماكينة الإسبريسو وضبط الحرارة والضغط", status: "", comment: "", updatedByBarista: "" },
+            { title: "معايرة طاحونة البن وتجهيز اللبن والثلج", status: "", comment: "", updatedByBarista: "" }
         ],
         closingTasks: [
-            { title: "عمل Backflush وتنظيف جروب الماكينة والستيم واند", status: "", comment: "" },
-            { title: "جرد البار وتحديد النواقص والهالك وتغطية الخامات", status: "", comment: "" }
+            { title: "عمل Backflush وتنظيف جروب الماكينة والستيم واند", status: "", comment: "", updatedByBarista: "" },
+            { title: "جرد البار وتحديد النواقص والهالك وتغطية الخامات", status: "", comment: "", updatedByBarista: "" }
         ],
         inventoryValues: {},
         orders: [],
@@ -649,12 +670,23 @@
         if (parsed.credentials) {
             appData.credentials.adminUser = parsed.credentials.adminUser || "admin";
             appData.credentials.adminPass = parsed.credentials.adminPass || "1234";
-            appData.credentials.baristaUser = parsed.credentials.baristaUser || "barista";
-            appData.credentials.baristaPass = parsed.credentials.baristaPass || "1111";
+        }
+        if (Array.isArray(parsed.baristas) && parsed.baristas.length) {
+            appData.baristas = parsed.baristas;
+        } else if (parsed.credentials && parsed.credentials.baristaUser) {
+            appData.baristas = [
+                {
+                    id: "b1",
+                    name: "باريستا",
+                    code: parsed.credentials.baristaUser,
+                    pass: parsed.credentials.baristaPass || "1111"
+                }
+            ];
         }
         if (Array.isArray(parsed.customCategories)) appData.customCategories = parsed.customCategories;
         appData.headNotes = parsed.headNotes || "";
         appData.baristaName = parsed.baristaName || "";
+        appData.lastActiveBarista = parsed.lastActiveBarista || "";
         appData.evalDate = parsed.evalDate || "";
         appData.costControl = parsed.costControl || "";
         if (Array.isArray(parsed.openingTasks)) appData.openingTasks = parsed.openingTasks;
@@ -673,6 +705,9 @@
         appData.evalDate = document.getElementById("evalDate").value;
         appData.costControl = document.getElementById("costControl").value;
         appData.headNotes = document.getElementById("headNotesInput").value;
+        if (activeBaristaAccount) {
+            appData.lastActiveBarista = activeBaristaAccount.name + " (" + activeBaristaAccount.code + ")";
+        }
 
         appData.orders = Array.from(document.querySelectorAll("#orderTable tr")).map(tr => {
             const inps = tr.querySelectorAll("input");
@@ -739,6 +774,7 @@
         });
 
         if (currentRole) {
+            if (currentRole === "admin") renderBaristaAccountsList();
             renderCustomCategories();
             buildDefaultInventoryTable();
             renderTasks();
@@ -762,7 +798,7 @@
         }
 
         try {
-            setStatusBadge("⏳ جاري الرفع لـ Firestore...", "syncing");
+            setStatusBadge("⏳ جاري المزامنة...", "syncing");
             await setDoc(doc(db, FIRESTORE_DOC_PATH[0], FIRESTORE_DOC_PATH[1]), appData);
             setStatusBadge("✓ محفوظ في Firestore", "ok");
         } catch (err) {
@@ -834,15 +870,30 @@
 
         if (u === appData.credentials.adminUser && p === appData.credentials.adminPass) {
             currentRole = "admin";
+            activeBaristaAccount = null;
             errBox.style.display = "none";
             enterMainApp();
-        } else if (u === appData.credentials.baristaUser && p === appData.credentials.baristaPass) {
-            currentRole = "barista";
-            errBox.style.display = "none";
-            enterMainApp();
-        } else {
-            errBox.style.display = "block";
+            return;
         }
+
+        const matchedBarista = appData.baristas.find(
+            b => (b.code || "").trim() === u && (b.pass || "").trim() === p
+        );
+
+        if (matchedBarista) {
+            currentRole = "barista";
+            activeBaristaAccount = matchedBarista;
+            errBox.style.display = "none";
+            if (!appData.baristaName) {
+                appData.baristaName = matchedBarista.name;
+            }
+            appData.lastActiveBarista = matchedBarista.name + " (" + matchedBarista.code + ")";
+            enterMainApp();
+            scheduleAutoSave();
+            return;
+        }
+
+        errBox.style.display = "block";
     }
 
     function enterMainApp() {
@@ -850,9 +901,13 @@
         document.getElementById("mainApp").style.display = "block";
 
         const isAdmin = currentRole === "admin";
-        document.getElementById("loggedUserBadge").textContent = isAdmin
-            ? "الحساب الحالي: هيد / أدمن (مزامنة لحظية + الإعدادات + التقارير)"
-            : "الحساب الحالي: باريستا (مزامنة لحظية للمهام والجرد والطلبية والنواقص)";
+        if (isAdmin) {
+            document.getElementById("loggedUserBadge").textContent =
+                "الحساب الحالي: هيد / أدمن (إدارة أكواد الباريستا + الإعدادات + التقارير الكاملة)";
+        } else {
+            document.getElementById("loggedUserBadge").textContent =
+                "الحساب الحالي: " + activeBaristaAccount.name + " | كود الدخول: " + activeBaristaAccount.code;
+        }
 
         document.getElementById("openSettingsBtn").style.display = isAdmin ? "inline-block" : "none";
         document.getElementById("openReportsBtn").style.display = isAdmin ? "inline-block" : "none";
@@ -868,10 +923,11 @@
         }
 
         document.getElementById("roleBanner").innerHTML = isAdmin
-            ? "أنت مسجل دخول كـ <strong>هيد / أدمن</strong>: أي مهمة أو تعديل تضيفه يظهر فوراً للباريستا، وأي إدخال من الباريستا يظهر لك لحظياً."
-            : "أنت مسجل دخول كـ <strong>باريستا</strong>: علّم <strong>✓ صح</strong> أو <strong>✗ خطأ</strong> واكتب <strong>كومنت</strong> أو سجل الجرد والطلبية والنواقص لتظهر للأدمن فوراً.";
+            ? "أنت مسجل دخول كـ <strong>هيد / أدمن</strong>: يمكنك إضافة أو تعديل كود وباسورد كل باريستا من <strong>الإعدادات</strong> ومتابعة نشاط كل حساب لحظياً."
+            : "أنت مسجل دخول بحساب <strong>" + activeBaristaAccount.name + "</strong> (كود: <strong>" + activeBaristaAccount.code + "</strong>): يتم تسجيل تفاعلك تلقائياً باسم حسابك ومزامنته مع الأدمن.";
 
         syncSettingsInputs();
+        if (isAdmin) renderBaristaAccountsList();
         renderCustomCategories();
         buildDefaultInventoryTable();
         renderTasks();
@@ -882,6 +938,7 @@
     async function logoutToLogin() {
         await pushToFirestoreNow();
         currentRole = null;
+        activeBaristaAccount = null;
         document.getElementById("loginUser").value = "";
         document.getElementById("loginPass").value = "";
         document.getElementById("settingsPanel").style.display = "none";
@@ -893,26 +950,105 @@
     function syncSettingsInputs() {
         document.getElementById("setAdminUser").value = appData.credentials.adminUser;
         document.getElementById("setAdminPass").value = appData.credentials.adminPass;
-        document.getElementById("setBaristaUser").value = appData.credentials.baristaUser;
-        document.getElementById("setBaristaPass").value = appData.credentials.baristaPass;
         document.getElementById("headNotesInput").value = appData.headNotes || "";
+    }
+
+    function renderBaristaAccountsList() {
+        const box = document.getElementById("baristaAccountsList");
+        box.innerHTML = "";
+        if (!appData.baristas.length) {
+            box.innerHTML = "<div style='color:#777; font-size:0.88rem;'>لا توجد حسابات باريستا مضافة حالياً.</div>";
+            return;
+        }
+
+        appData.baristas.forEach((acc, idx) => {
+            const card = document.createElement("div");
+            card.className = "barista-acc-card";
+
+            const nameInp = document.createElement("input");
+            nameInp.type = "text";
+            nameInp.value = acc.name || "";
+            nameInp.placeholder = "اسم الباريستا";
+            nameInp.addEventListener("input", () => {
+                appData.baristas[idx].name = nameInp.value.trim();
+                scheduleAutoSave();
+            });
+
+            const codeInp = document.createElement("input");
+            codeInp.type = "text";
+            codeInp.value = acc.code || "";
+            codeInp.placeholder = "كود / يوزر الدخول";
+            codeInp.addEventListener("input", () => {
+                appData.baristas[idx].code = codeInp.value.trim();
+                scheduleAutoSave();
+            });
+
+            const passInp = document.createElement("input");
+            passInp.type = "text";
+            passInp.value = acc.pass || "";
+            passInp.placeholder = "كلمة المرور";
+            passInp.addEventListener("input", () => {
+                appData.baristas[idx].pass = passInp.value.trim();
+                scheduleAutoSave();
+            });
+
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "btn btn-danger";
+            delBtn.textContent = "حذف";
+            delBtn.addEventListener("click", () => {
+                appData.baristas.splice(idx, 1);
+                renderBaristaAccountsList();
+                scheduleAutoSave();
+            });
+
+            card.append(nameInp, codeInp, passInp, delBtn);
+            box.appendChild(card);
+        });
+    }
+
+    function addBaristaAccount() {
+        const name = (document.getElementById("newBaristaName").value || "").trim();
+        const code = (document.getElementById("newBaristaCode").value || "").trim();
+        const pass = (document.getElementById("newBaristaPass").value || "").trim();
+
+        if (!name || !code || !pass) {
+            alert("من فضلك اكتب اسم الباريستا والكود وكلمة المرور.");
+            return;
+        }
+
+        const duplicate = appData.baristas.some(b => (b.code || "").toLowerCase() === code.toLowerCase());
+        if (duplicate) {
+            alert("هذا الكود مستخدم بالفعل لحساب باريستا آخر، اختر كوداً مختلفاً.");
+            return;
+        }
+
+        appData.baristas.push({
+            id: "b_" + Date.now(),
+            name,
+            code,
+            pass
+        });
+
+        document.getElementById("newBaristaName").value = "";
+        document.getElementById("newBaristaCode").value = "";
+        document.getElementById("newBaristaPass").value = "";
+
+        renderBaristaAccountsList();
+        scheduleAutoSave();
     }
 
     async function saveSettingsFromPanel() {
         const au = (document.getElementById("setAdminUser").value || "").trim();
         const ap = (document.getElementById("setAdminPass").value || "").trim();
-        const bu = (document.getElementById("setBaristaUser").value || "").trim();
-        const bp = (document.getElementById("setBaristaPass").value || "").trim();
 
         if (au) appData.credentials.adminUser = au;
         if (ap) appData.credentials.adminPass = ap;
-        if (bu) appData.credentials.baristaUser = bu;
-        if (bp) appData.credentials.baristaPass = bp;
         appData.headNotes = document.getElementById("headNotesInput").value;
 
         buildDefaultInventoryTable();
         await pushToFirestoreNow();
-        alert("تم حفظ الإعدادات ومزامنتها بنجاح.");
+        alert("تم حفظ الإعدادات وأكواد الباريستا ومزامنتها بنجاح.");
     }
 
     function renderCustomCategories() {
@@ -1031,10 +1167,16 @@
         const val = (inp.value || "").trim();
         if (!val) return;
         const list = type === "opening" ? appData.openingTasks : appData.closingTasks;
-        list.push({ title: val, status: "", comment: "" });
+        list.push({ title: val, status: "", comment: "", updatedByBarista: "" });
         inp.value = "";
         renderTasks();
         scheduleAutoSave();
+    }
+
+    function markBaristaActivity(taskObj) {
+        if (activeBaristaAccount) {
+            taskObj.updatedByBarista = activeBaristaAccount.name + " (" + activeBaristaAccount.code + ")";
+        }
     }
 
     function buildTaskBox(type, boxId) {
@@ -1089,6 +1231,7 @@
                 okBtn.textContent = "✓ صح";
                 okBtn.addEventListener("click", () => {
                     list[idx].status = list[idx].status === "صح" ? "" : "صح";
+                    markBaristaActivity(list[idx]);
                     renderTasks();
                     scheduleAutoSave();
                 });
@@ -1099,6 +1242,7 @@
                 noBtn.textContent = "✗ خطأ";
                 noBtn.addEventListener("click", () => {
                     list[idx].status = list[idx].status === "خطأ" ? "" : "خطأ";
+                    markBaristaActivity(list[idx]);
                     renderTasks();
                     scheduleAutoSave();
                 });
@@ -1113,10 +1257,21 @@
             cInp.value = item.comment || "";
             cInp.addEventListener("input", () => {
                 list[idx].comment = cInp.value;
+                markBaristaActivity(list[idx]);
                 scheduleAutoSave();
             });
 
             card.append(top, cInp);
+
+            if (currentRole === "admin" && item.updatedByBarista) {
+                const byEl = document.createElement("div");
+                byEl.style.fontSize = "0.78rem";
+                byEl.style.color = "#5d4037";
+                byEl.style.marginTop = "5px";
+                byEl.textContent = "آخر تحديث بواسطة: " + item.updatedByBarista;
+                card.appendChild(byEl);
+            }
+
             box.appendChild(card);
         });
     }
@@ -1226,6 +1381,7 @@
 
         return {
             barista, evalDate, costControl, totalScore,
+            lastActiveBarista: appData.lastActiveBarista || "",
             openingTasks: appData.openingTasks,
             closingTasks: appData.closingTasks,
             invItems, orders, shortages, wastes,
@@ -1240,6 +1396,7 @@
 
         html += '<div class="report-card"><h4>📌 ملخص الشيفت والتقييم</h4><ul class="report-list">';
         html += '<li><strong>الباريستا:</strong> ' + r.barista + '</li>';
+        if (r.lastActiveBarista) html += '<li><strong>آخر حساب باريستا نشط:</strong> ' + r.lastActiveBarista + '</li>';
         html += '<li><strong>التاريخ:</strong> ' + r.evalDate + '</li>';
         html += '<li><strong>كوست كونترول / هدر:</strong> ' + r.costControl + '</li>';
         html += '<li><strong>إجمالي التقييم:</strong> ' + r.totalScore + '</li>';
@@ -1249,13 +1406,13 @@
 
         html += '<div class="report-card"><h4>🌅 مهام Opening</h4><ul class="report-list">';
         r.openingTasks.forEach(t => {
-            html += '<li>' + t.title + ' — <strong>' + (t.status || "لم يحدد") + '</strong>' + (t.comment ? ' (كومنت: ' + t.comment + ')' : '') + '</li>';
+            html += '<li>' + t.title + ' — <strong>' + (t.status || "لم يحدد") + '</strong>' + (t.comment ? ' (كومنت: ' + t.comment + ')' : '') + (t.updatedByBarista ? ' — <em>بواسطة: ' + t.updatedByBarista + '</em>' : '') + '</li>';
         });
         html += '</ul></div>';
 
         html += '<div class="report-card"><h4>🌙 مهام Closing</h4><ul class="report-list">';
         r.closingTasks.forEach(t => {
-            html += '<li>' + t.title + ' — <strong>' + (t.status || "لم يحدد") + '</strong>' + (t.comment ? ' (كومنت: ' + t.comment + ')' : '') + '</li>';
+            html += '<li>' + t.title + ' — <strong>' + (t.status || "لم يحدد") + '</strong>' + (t.comment ? ' (كومنت: ' + t.comment + ')' : '') + (t.updatedByBarista ? ' — <em>بواسطة: ' + t.updatedByBarista + '</em>' : '') + '</li>';
         });
         html += '</ul></div>';
 
@@ -1322,6 +1479,7 @@
 
     document.getElementById("openSettingsBtn").addEventListener("click", () => {
         syncSettingsInputs();
+        renderBaristaAccountsList();
         renderCustomCategories();
         document.getElementById("reportsPanel").style.display = "none";
         document.getElementById("settingsPanel").style.display = "block";
@@ -1329,6 +1487,7 @@
     document.getElementById("closeSettingsBtn").addEventListener("click", () => {
         document.getElementById("settingsPanel").style.display = "none";
     });
+    document.getElementById("addBaristaAccountBtn").addEventListener("click", addBaristaAccount);
     document.getElementById("saveSettingsBtn").addEventListener("click", saveSettingsFromPanel);
 
     document.getElementById("addCategoryBtn").addEventListener("click", () => {

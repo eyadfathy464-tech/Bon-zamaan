@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام متابعة البار والباريستا والجرد — Firestore</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <style>
         * { box-sizing: border-box; touch-action: manipulation; }
         body {
@@ -83,6 +84,7 @@
         .btn-admin { background: #1565c0; }
         .btn-settings { background: #5d4037; }
         .btn-report { background: #6a1b9a; }
+        .btn-pdf { background: #b71c1c; }
         .btn-whatsapp { background: #1b5e20; }
         .btn-logout { background: #455a64; }
         .btn-danger { background: #c62828; padding: 6px 10px; font-size: 0.82rem; }
@@ -116,6 +118,22 @@
             border-radius: 8px;
             margin-bottom: 14px;
             font-size: 0.9rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .admin-barista-switcher {
+            display: none;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .admin-barista-switcher select {
+            width: auto;
+            min-width: 210px;
+            font-weight: bold;
         }
         .grid {
             display: grid;
@@ -322,7 +340,13 @@
         </div>
     </header>
 
-    <div id="roleBanner" class="banner"></div>
+    <div id="roleBanner" class="banner">
+        <div id="roleBannerText"></div>
+        <div id="adminBaristaSwitcher" class="admin-barista-switcher">
+            <label for="adminSelectedBarista" style="margin:0;">ملف الباريستا:</label>
+            <select id="adminSelectedBarista"></select>
+        </div>
+    </div>
 
     <!-- نافذة الإعدادات الخاصة بالأدمن (الهيد) -->
     <div id="settingsPanel" class="panel-modal">
@@ -343,7 +367,7 @@
         </div>
 
         <div style="margin-top:16px; border-top:1px solid #d7ccc8; padding-top:14px;">
-            <label>👤 حسابات وأكواد الباريستا المستقلة:</label>
+            <label>👤 حسابات وأكواد الباريستا المستقلة (لكل باريستا ملف وحالة منفصلة):</label>
             <div class="grid" style="margin-top:8px;">
                 <div><input type="text" id="newBaristaName" placeholder="اسم الباريستا (مثال: أحمد علي)"></div>
                 <div><input type="text" id="newBaristaCode" placeholder="كود / يوزر الدخول (مثال: b1)"></div>
@@ -379,8 +403,9 @@
         <div class="panel-header">
             <h3>📊 التقارير الكاملة لكل ما تم عمله (عرض الأدمن)</h3>
             <div class="controls">
-                <button type="button" id="printFullReportBtn" class="btn">🖨️ طباعة / حفظ PDF</button>
-                <button type="button" id="sendFullReportWhatsappBtn" class="btn btn-whatsapp">📲 إرسال التقرير الكامل واتساب</button>
+                <button type="button" id="downloadFullPdfBtn" class="btn btn-pdf">📥 تحميل التقرير PDF</button>
+                <button type="button" id="printFullReportBtn" class="btn">🖨️ طباعة</button>
+                <button type="button" id="sendFullReportWhatsappBtn" class="btn btn-whatsapp">📲 إرسال واتساب</button>
                 <button type="button" id="closeReportsBtn" class="btn btn-danger">إغلاق</button>
             </div>
         </div>
@@ -443,7 +468,8 @@
         </div>
         <div class="inv-actions">
             <button type="button" id="moreInvBtn" class="btn">+ صف جرد إضافي</button>
-            <button type="button" id="sendInvWhatsappPdfBtn" class="btn btn-whatsapp">📄 تصدير الجرد PDF وإرسال واتساب</button>
+            <button type="button" id="downloadInvPdfBtn" class="btn btn-pdf">📥 تحميل الجرد ملف PDF</button>
+            <button type="button" id="sendInvWhatsappPdfBtn" class="btn btn-whatsapp">📲 إرسال الجرد واتساب</button>
         </div>
     </div>
 
@@ -542,8 +568,8 @@
         measurementId: "G-XEZL2934Z0"
     };
 
-    const FIRESTORE_DOC_PATH = ["bar_operations", "main_sheet"];
-    const STORAGE_KEY = "bar_firestore_bon_zamaan_v2";
+    const CONFIG_DOC_PATH = ["bar_operations", "system_config"];
+    const STORAGE_KEY_PREFIX = "bar_firestore_bon_zamaan_v3_";
     const clientId = "client_" + Math.random().toString(36).slice(2, 10);
 
     let db = null;
@@ -556,8 +582,10 @@
 
     let currentRole = null;
     let activeBaristaAccount = null;
+    let activeSheetKey = "default_sheet";
     let saveTimeout = null;
-    let unsubscribeSnapshot = null;
+    let unsubscribeConfig = null;
+    let unsubscribeSheet = null;
 
     const INVENTORY_STRUCTURE = [
         { type: "section", title: "1. قسم الهوت درنك (Hot Drinks)" },
@@ -619,7 +647,7 @@
         { type: "item", name: "شاي كرك" }
     ];
 
-    let appData = {
+    let systemConfig = {
         credentials: {
             adminUser: "admin",
             adminPass: "1234"
@@ -630,26 +658,46 @@
         ],
         customCategories: [],
         headNotes: "",
-        baristaName: "",
-        lastActiveBarista: "",
-        evalDate: "",
-        costControl: "",
-        openingTasks: [
-            { title: "تشغيل ماكينة الإسبريسو وضبط الحرارة والضغط", status: "", comment: "", updatedByBarista: "" },
-            { title: "معايرة طاحونة البن وتجهيز اللبن والثلج", status: "", comment: "", updatedByBarista: "" }
+        openingTemplate: [
+            "تشغيل ماكينة الإسبريسو وضبط الحرارة والضغط",
+            "معايرة طاحونة البن وتجهيز اللبن والثلج"
         ],
-        closingTasks: [
-            { title: "عمل Backflush وتنظيف جروب الماكينة والستيم واند", status: "", comment: "", updatedByBarista: "" },
-            { title: "جرد البار وتحديد النواقص والهالك وتغطية الخامات", status: "", comment: "", updatedByBarista: "" }
-        ],
-        inventoryValues: {},
-        orders: [],
-        shortages: [],
-        wastes: [],
-        scores: [20, 20, 10, 20, 30],
-        updatedBy: clientId,
-        lastUpdatedAt: ""
+        closingTemplate: [
+            "عمل Backflush وتنظيف جروب الماكينة والستيم واند",
+            "جرد البار وتحديد النواقص والهالك وتغطية الخامات"
+        ]
     };
+
+    function createFreshSheetData(baristaDefaultName = "") {
+        return {
+            baristaName: baristaDefaultName,
+            evalDate: "",
+            costControl: "",
+            openingTasks: systemConfig.openingTemplate.map(title => ({
+                title, status: "", comment: "", updatedByBarista: ""
+            })),
+            closingTasks: systemConfig.closingTemplate.map(title => ({
+                title, status: "", comment: "", updatedByBarista: ""
+            })),
+            inventoryValues: {},
+            orders: [],
+            shortages: [],
+            wastes: [],
+            scores: [20, 20, 10, 20, 30],
+            updatedBy: clientId,
+            lastUpdatedAt: ""
+        };
+    }
+
+    let sheetData = createFreshSheetData("");
+
+    function sanitizeDocId(raw) {
+        return String(raw || "default").trim().replace(/[^a-zA-Z0-9_-]/g, "_") || "default";
+    }
+
+    function getSheetDocRef(sheetKey) {
+        return doc(db, "barista_sheets", "sheet_" + sanitizeDocId(sheetKey));
+    }
 
     function setStatusBadge(text, mode = "ok") {
         const el = document.getElementById("status");
@@ -665,51 +713,59 @@
         return tag === "input" || tag === "textarea" || tag === "select";
     }
 
-    function applyParsedData(parsed) {
+    function applyConfigData(parsed) {
         if (!parsed) return;
         if (parsed.credentials) {
-            appData.credentials.adminUser = parsed.credentials.adminUser || "admin";
-            appData.credentials.adminPass = parsed.credentials.adminPass || "1234";
+            systemConfig.credentials.adminUser = parsed.credentials.adminUser || "admin";
+            systemConfig.credentials.adminPass = parsed.credentials.adminPass || "1234";
         }
         if (Array.isArray(parsed.baristas) && parsed.baristas.length) {
-            appData.baristas = parsed.baristas;
-        } else if (parsed.credentials && parsed.credentials.baristaUser) {
-            appData.baristas = [
-                {
-                    id: "b1",
-                    name: "باريستا",
-                    code: parsed.credentials.baristaUser,
-                    pass: parsed.credentials.baristaPass || "1111"
-                }
-            ];
+            systemConfig.baristas = parsed.baristas;
         }
-        if (Array.isArray(parsed.customCategories)) appData.customCategories = parsed.customCategories;
-        appData.headNotes = parsed.headNotes || "";
-        appData.baristaName = parsed.baristaName || "";
-        appData.lastActiveBarista = parsed.lastActiveBarista || "";
-        appData.evalDate = parsed.evalDate || "";
-        appData.costControl = parsed.costControl || "";
-        if (Array.isArray(parsed.openingTasks)) appData.openingTasks = parsed.openingTasks;
-        if (Array.isArray(parsed.closingTasks)) appData.closingTasks = parsed.closingTasks;
-        if (parsed.inventoryValues && typeof parsed.inventoryValues === "object") {
-            appData.inventoryValues = parsed.inventoryValues;
+        if (Array.isArray(parsed.customCategories)) systemConfig.customCategories = parsed.customCategories;
+        systemConfig.headNotes = parsed.headNotes || "";
+        if (Array.isArray(parsed.openingTemplate) && parsed.openingTemplate.length) {
+            systemConfig.openingTemplate = parsed.openingTemplate;
         }
-        if (Array.isArray(parsed.orders)) appData.orders = parsed.orders;
-        if (Array.isArray(parsed.shortages)) appData.shortages = parsed.shortages;
-        if (Array.isArray(parsed.wastes)) appData.wastes = parsed.wastes;
-        if (Array.isArray(parsed.scores) && parsed.scores.length === 5) appData.scores = parsed.scores;
+        if (Array.isArray(parsed.closingTemplate) && parsed.closingTemplate.length) {
+            systemConfig.closingTemplate = parsed.closingTemplate;
+        }
     }
 
-    function snapshotTablesToAppData() {
-        appData.baristaName = document.getElementById("baristaName").value;
-        appData.evalDate = document.getElementById("evalDate").value;
-        appData.costControl = document.getElementById("costControl").value;
-        appData.headNotes = document.getElementById("headNotesInput").value;
-        if (activeBaristaAccount) {
-            appData.lastActiveBarista = activeBaristaAccount.name + " (" + activeBaristaAccount.code + ")";
+    function applySheetData(parsed, fallbackName = "") {
+        if (!parsed) {
+            sheetData = createFreshSheetData(fallbackName);
+            return;
         }
+        sheetData.baristaName = parsed.baristaName || fallbackName || "";
+        sheetData.evalDate = parsed.evalDate || "";
+        sheetData.costControl = parsed.costControl || "";
+        sheetData.openingTasks = Array.isArray(parsed.openingTasks)
+            ? parsed.openingTasks
+            : systemConfig.openingTemplate.map(title => ({ title, status: "", comment: "", updatedByBarista: "" }));
+        sheetData.closingTasks = Array.isArray(parsed.closingTasks)
+            ? parsed.closingTasks
+            : systemConfig.closingTemplate.map(title => ({ title, status: "", comment: "", updatedByBarista: "" }));
+        sheetData.inventoryValues = (parsed.inventoryValues && typeof parsed.inventoryValues === "object")
+            ? parsed.inventoryValues
+            : {};
+        sheetData.orders = Array.isArray(parsed.orders) ? parsed.orders : [];
+        sheetData.shortages = Array.isArray(parsed.shortages) ? parsed.shortages : [];
+        sheetData.wastes = Array.isArray(parsed.wastes) ? parsed.wastes : [];
+        sheetData.scores = (Array.isArray(parsed.scores) && parsed.scores.length === 5)
+            ? parsed.scores
+            : [20, 20, 10, 20, 30];
+    }
 
-        appData.orders = Array.from(document.querySelectorAll("#orderTable tr")).map(tr => {
+    function snapshotCurrentSheetToMemory() {
+        sheetData.baristaName = document.getElementById("baristaName").value;
+        sheetData.evalDate = document.getElementById("evalDate").value;
+        sheetData.costControl = document.getElementById("costControl").value;
+        systemConfig.headNotes = document.getElementById("headNotesInput").value;
+        systemConfig.openingTemplate = sheetData.openingTasks.map(t => t.title);
+        systemConfig.closingTemplate = sheetData.closingTasks.map(t => t.title);
+
+        sheetData.orders = Array.from(document.querySelectorAll("#orderTable tr")).map(tr => {
             const inps = tr.querySelectorAll("input");
             const sels = tr.querySelectorAll("select");
             return {
@@ -721,7 +777,7 @@
             };
         });
 
-        appData.shortages = Array.from(document.querySelectorAll("#shortTable tr")).map(tr => {
+        sheetData.shortages = Array.from(document.querySelectorAll("#shortTable tr")).map(tr => {
             const inps = tr.querySelectorAll("input");
             return {
                 item: inps[0] ? inps[0].value : "",
@@ -730,7 +786,7 @@
             };
         });
 
-        appData.wastes = Array.from(document.querySelectorAll("#wasteTable tr")).map(tr => {
+        sheetData.wastes = Array.from(document.querySelectorAll("#wasteTable tr")).map(tr => {
             const inps = tr.querySelectorAll("input");
             return {
                 item: inps[0] ? inps[0].value : "",
@@ -740,56 +796,67 @@
             };
         });
 
-        appData.scores = Array.from(document.querySelectorAll(".sc")).map(i => Number(i.value) || 0);
-        appData.updatedBy = clientId;
-        appData.lastUpdatedAt = new Date().toISOString();
+        sheetData.scores = Array.from(document.querySelectorAll(".sc")).map(i => Number(i.value) || 0);
+        sheetData.updatedBy = clientId;
+        sheetData.lastUpdatedAt = new Date().toISOString();
     }
 
-    function hydrateInputsFromAppData() {
+    function hydrateSheetInputs() {
         if (isUserActivelyTyping()) return;
 
-        document.getElementById("baristaName").value = appData.baristaName || "";
-        document.getElementById("evalDate").value = appData.evalDate || "";
-        document.getElementById("costControl").value = appData.costControl || "";
-        document.getElementById("headNotesInput").value = appData.headNotes || "";
+        document.getElementById("baristaName").value = sheetData.baristaName || "";
+        document.getElementById("evalDate").value = sheetData.evalDate || "";
+        document.getElementById("costControl").value = sheetData.costControl || "";
+        document.getElementById("headNotesInput").value = systemConfig.headNotes || "";
 
-        if (appData.orders.length) {
-            const tb = document.getElementById("orderTable");
-            tb.innerHTML = "";
-            appData.orders.forEach(o => appendOrderRow(o));
+        const orderTb = document.getElementById("orderTable");
+        orderTb.innerHTML = "";
+        if (sheetData.orders.length) {
+            sheetData.orders.forEach(o => appendOrderRow(o));
+        } else {
+            appendOrderRow({});
         }
-        if (appData.shortages.length) {
-            const tb = document.getElementById("shortTable");
-            tb.innerHTML = "";
-            appData.shortages.forEach(s => appendShortRow(s));
+
+        const shortTb = document.getElementById("shortTable");
+        shortTb.innerHTML = "";
+        if (sheetData.shortages.length) {
+            sheetData.shortages.forEach(s => appendShortRow(s));
+        } else {
+            appendShortRow({});
         }
-        if (appData.wastes.length) {
-            const tb = document.getElementById("wasteTable");
-            tb.innerHTML = "";
-            appData.wastes.forEach(w => appendWasteRow(w));
+
+        const wasteTb = document.getElementById("wasteTable");
+        wasteTb.innerHTML = "";
+        if (sheetData.wastes.length) {
+            sheetData.wastes.forEach(w => appendWasteRow(w));
+        } else {
+            appendWasteRow({});
         }
+
         const scInputs = document.querySelectorAll(".sc");
-        appData.scores.forEach((val, idx) => {
+        sheetData.scores.forEach((val, idx) => {
             if (scInputs[idx] !== undefined) scInputs[idx].value = val;
         });
 
-        if (currentRole) {
-            if (currentRole === "admin") renderBaristaAccountsList();
-            renderCustomCategories();
-            buildDefaultInventoryTable();
-            renderTasks();
-            calcScores();
-            if (currentRole === "admin" && document.getElementById("reportsPanel").style.display === "block") {
-                renderFullAdminReport();
-            }
+        renderCustomCategories();
+        buildDefaultInventoryTable();
+        renderTasks();
+        calcScores();
+
+        if (currentRole === "admin" && document.getElementById("reportsPanel").style.display === "block") {
+            renderFullAdminReport();
         }
     }
 
-    async function pushToFirestoreNow() {
-        snapshotTablesToAppData();
-        const serialized = JSON.stringify(appData);
+    async function pushCurrentStateNow() {
+        if (!currentRole) return;
+        snapshotCurrentSheetToMemory();
+
         try {
-            if (window.localStorage) window.localStorage.setItem(STORAGE_KEY, serialized);
+            if (window.localStorage) {
+                window.localStorage.setItem(STORAGE_KEY_PREFIX + "config", JSON.stringify(systemConfig));
+                window.localStorage.setItem(STORAGE_KEY_PREFIX + "sheet_" + sanitizeDocId(activeSheetKey), JSON.stringify(sheetData));
+            }
         } catch (e) {}
 
         if (!db) {
@@ -799,84 +866,139 @@
 
         try {
             setStatusBadge("⏳ جاري المزامنة...", "syncing");
-            await setDoc(doc(db, FIRESTORE_DOC_PATH[0], FIRESTORE_DOC_PATH[1]), appData);
-            setStatusBadge("✓ محفوظ في Firestore", "ok");
+            await setDoc(doc(db, CONFIG_DOC_PATH[0], CONFIG_DOC_PATH[1]), systemConfig);
+            await setDoc(getSheetDocRef(activeSheetKey), sheetData);
+            setStatusBadge("✓ متزامن في Firestore", "ok");
         } catch (err) {
             setStatusBadge("✓ محفوظ محلياً (تحقق من Firestore Rules)", "warn");
         }
     }
 
     function scheduleAutoSave() {
+        if (!currentRole) return;
         setStatusBadge("⏳ جاري الحفظ...", "syncing");
         clearTimeout(saveTimeout);
         saveTimeout = setTimeout(() => {
-            pushToFirestoreNow();
+            pushCurrentStateNow();
         }, 500);
     }
 
-    function startRealtimeListener() {
-        if (!db || unsubscribeSnapshot) return;
-        const docRef = doc(db, FIRESTORE_DOC_PATH[0], FIRESTORE_DOC_PATH[1]);
-        unsubscribeSnapshot = onSnapshot(docRef, (snap) => {
+    function subscribeConfigListener() {
+        if (!db || unsubscribeConfig) return;
+        unsubscribeConfig = onSnapshot(doc(db, CONFIG_DOC_PATH[0], CONFIG_DOC_PATH[1]), (snap) => {
             if (!snap.exists()) return;
-            const remoteData = snap.data();
-            if (remoteData.updatedBy === clientId) return;
-
-            applyParsedData(remoteData);
-            try {
-                if (window.localStorage) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
-            } catch (e) {}
-
-            hydrateInputsFromAppData();
-            setStatusBadge("✓ تحديث لحظي من Firestore", "ok");
-        }, () => {
-            setStatusBadge("✓ نسخة محلية", "warn");
-        });
+            applyConfigData(snap.data());
+            if (currentRole === "admin") {
+                populateAdminBaristaSwitcher();
+                renderBaristaAccountsList();
+            }
+            renderCustomCategories();
+        }, () => {});
     }
 
-    async function loadInitialData() {
+    function subscribeSheetListener(sheetKey) {
+        if (unsubscribeSheet) {
+            unsubscribeSheet();
+            unsubscribeSheet = null;
+        }
+        if (!db) return;
+
+        unsubscribeSheet = onSnapshot(getSheetDocRef(sheetKey), (snap) => {
+            if (!snap.exists()) return;
+            const remote = snap.data();
+            if (remote.updatedBy === clientId) return;
+
+            const fallbackName = activeBaristaAccount ? activeBaristaAccount.name : "";
+            applySheetData(remote, fallbackName);
+            try {
+                if (window.localStorage) {
+                    window.localStorage.setItem(STORAGE_KEY_PREFIX + "sheet_" + sanitizeDocId(sheetKey), JSON.stringify(sheetData));
+                }
+            } catch (e) {}
+            hydrateSheetInputs();
+            setStatusBadge("✓ تحديث لحظي لملف " + sheetKey, "ok");
+        }, () => {});
+    }
+
+    async function loadConfigOnStart() {
         try {
             if (window.localStorage) {
-                const localRaw = window.localStorage.getItem(STORAGE_KEY);
-                if (localRaw) applyParsedData(JSON.parse(localRaw));
+                const rawCfg = window.localStorage.getItem(STORAGE_KEY_PREFIX + "config");
+                if (rawCfg) applyConfigData(JSON.parse(rawCfg));
             }
         } catch (e) {}
 
         if (db) {
             try {
-                const snap = await getDoc(doc(db, FIRESTORE_DOC_PATH[0], FIRESTORE_DOC_PATH[1]));
+                const snap = await getDoc(doc(db, CONFIG_DOC_PATH[0], CONFIG_DOC_PATH[1]));
                 if (snap.exists()) {
-                    applyParsedData(snap.data());
-                    try {
-                        if (window.localStorage) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
-                    } catch (e) {}
+                    applyConfigData(snap.data());
+                    if (window.localStorage) {
+                        window.localStorage.setItem(STORAGE_KEY_PREFIX + "config", JSON.stringify(systemConfig));
+                    }
                 }
-                startRealtimeListener();
-                setStatusBadge("✓ متصل بـ Firestore", "ok");
-            } catch (err) {
-                setStatusBadge("✓ نسخة محلية", "warn");
+                subscribeConfigListener();
+                setStatusBadge("✓ جاهز ومتصل بـ Firestore", "ok");
+            } catch (e) {
+                setStatusBadge("✓ جاهز (نسخة محلية)", "warn");
             }
-        } else {
-            setStatusBadge("✓ جاهز", "warn");
         }
-
-        hydrateInputsFromAppData();
     }
 
-    function attemptLogin() {
+    async function loadSheetForKey(sheetKey, defaultName = "") {
+        activeSheetKey = sheetKey;
+        let loaded = false;
+
+        try {
+            if (window.localStorage) {
+                const rawSheet = window.localStorage.getItem(STORAGE_KEY_PREFIX + "sheet_" + sanitizeDocId(sheetKey));
+                if (rawSheet) {
+                    applySheetData(JSON.parse(rawSheet), defaultName);
+                    loaded = true;
+                }
+            }
+        } catch (e) {}
+
+        if (!loaded) {
+            sheetData = createFreshSheetData(defaultName);
+        }
+
+        if (db) {
+            try {
+                setStatusBadge("⏳ جاري تحميل الملف...", "syncing");
+                const snap = await getDoc(getSheetDocRef(sheetKey));
+                if (snap.exists()) {
+                    applySheetData(snap.data(), defaultName);
+                } else {
+                    sheetData = createFreshSheetData(defaultName);
+                }
+                setStatusBadge("✓ ملف منفصل متزامن", "ok");
+            } catch (e) {
+                setStatusBadge("✓ يعمل بالنسخة المحلية", "warn");
+            }
+        }
+
+        hydrateSheetInputs();
+        subscribeSheetListener(sheetKey);
+    }
+
+    async function attemptLogin() {
+        await loadConfigOnStart();
+
         const u = (document.getElementById("loginUser").value || "").trim();
         const p = (document.getElementById("loginPass").value || "").trim();
         const errBox = document.getElementById("loginError");
 
-        if (u === appData.credentials.adminUser && p === appData.credentials.adminPass) {
+        if (u === systemConfig.credentials.adminUser && p === systemConfig.credentials.adminPass) {
             currentRole = "admin";
             activeBaristaAccount = null;
             errBox.style.display = "none";
-            enterMainApp();
+            const firstBarista = systemConfig.baristas[0] || { code: "b1", name: "باريستا 1" };
+            await enterMainApp(firstBarista.code, firstBarista.name);
             return;
         }
 
-        const matchedBarista = appData.baristas.find(
+        const matchedBarista = systemConfig.baristas.find(
             b => (b.code || "").trim() === u && (b.pass || "").trim() === p
         );
 
@@ -884,35 +1006,27 @@
             currentRole = "barista";
             activeBaristaAccount = matchedBarista;
             errBox.style.display = "none";
-            if (!appData.baristaName) {
-                appData.baristaName = matchedBarista.name;
-            }
-            appData.lastActiveBarista = matchedBarista.name + " (" + matchedBarista.code + ")";
-            enterMainApp();
-            scheduleAutoSave();
+            await enterMainApp(matchedBarista.code, matchedBarista.name);
             return;
         }
 
         errBox.style.display = "block";
     }
 
-    function enterMainApp() {
+    async function enterMainApp(sheetKey, defaultBaristaName) {
         document.getElementById("loginScreen").style.display = "none";
         document.getElementById("mainApp").style.display = "block";
 
         const isAdmin = currentRole === "admin";
-        if (isAdmin) {
-            document.getElementById("loggedUserBadge").textContent =
-                "الحساب الحالي: هيد / أدمن (إدارة أكواد الباريستا + الإعدادات + التقارير الكاملة)";
-        } else {
-            document.getElementById("loggedUserBadge").textContent =
-                "الحساب الحالي: " + activeBaristaAccount.name + " | كود الدخول: " + activeBaristaAccount.code;
-        }
+        document.getElementById("loggedUserBadge").textContent = isAdmin
+            ? "الحساب الحالي: هيد / أدمن (متابعة ملف كل باريستا بشكل مستقل + الإعدادات + PDF)"
+            : "الحساب الحالي: " + activeBaristaAccount.name + " | كود الدخول: " + activeBaristaAccount.code + " (ملف مستقل خاص بك)";
 
         document.getElementById("openSettingsBtn").style.display = isAdmin ? "inline-block" : "none";
         document.getElementById("openReportsBtn").style.display = isAdmin ? "inline-block" : "none";
         document.getElementById("adminOpenBar").style.display = isAdmin ? "flex" : "none";
         document.getElementById("adminCloseBar").style.display = isAdmin ? "flex" : "none";
+        document.getElementById("adminBaristaSwitcher").style.display = isAdmin ? "flex" : "none";
 
         document.getElementById("wasteSection").style.display = isAdmin ? "block" : "none";
         document.getElementById("evaluationSection").style.display = isAdmin ? "block" : "none";
@@ -922,21 +1036,36 @@
             document.getElementById("reportsPanel").style.display = "none";
         }
 
-        document.getElementById("roleBanner").innerHTML = isAdmin
-            ? "أنت مسجل دخول كـ <strong>هيد / أدمن</strong>: يمكنك إضافة أو تعديل كود وباسورد كل باريستا من <strong>الإعدادات</strong> ومتابعة نشاط كل حساب لحظياً."
-            : "أنت مسجل دخول بحساب <strong>" + activeBaristaAccount.name + "</strong> (كود: <strong>" + activeBaristaAccount.code + "</strong>): يتم تسجيل تفاعلك تلقائياً باسم حسابك ومزامنته مع الأدمن.";
+        document.getElementById("roleBannerText").innerHTML = isAdmin
+            ? "أنت مسجل دخول كـ <strong>هيد / أدمن</strong>: اختر الباريستا من القائمة لمتابعة ملفه المستقل أو تعديل مهامه وتقييمه."
+            : "أنت مسجل دخول بحساب <strong>" + activeBaristaAccount.name + "</strong> (كود: <strong>" + activeBaristaAccount.code + "</strong>): شغلك مستقل عن باقي الباريستا ومرتبط بحسابك فقط.";
 
         syncSettingsInputs();
-        if (isAdmin) renderBaristaAccountsList();
-        renderCustomCategories();
-        buildDefaultInventoryTable();
-        renderTasks();
-        calcScores();
-        startRealtimeListener();
+        if (isAdmin) {
+            populateAdminBaristaSwitcher();
+            renderBaristaAccountsList();
+        }
+        await loadSheetForKey(sheetKey, defaultBaristaName);
+    }
+
+    function populateAdminBaristaSwitcher() {
+        const sel = document.getElementById("adminSelectedBarista");
+        sel.innerHTML = "";
+        systemConfig.baristas.forEach(b => {
+            const opt = document.createElement("option");
+            opt.value = b.code;
+            opt.textContent = (b.name || b.code) + " (" + b.code + ")";
+            if (b.code === activeSheetKey) opt.selected = true;
+            sel.appendChild(opt);
+        });
     }
 
     async function logoutToLogin() {
-        await pushToFirestoreNow();
+        await pushCurrentStateNow();
+        if (unsubscribeSheet) {
+            unsubscribeSheet();
+            unsubscribeSheet = null;
+        }
         currentRole = null;
         activeBaristaAccount = null;
         document.getElementById("loginUser").value = "";
@@ -948,20 +1077,20 @@
     }
 
     function syncSettingsInputs() {
-        document.getElementById("setAdminUser").value = appData.credentials.adminUser;
-        document.getElementById("setAdminPass").value = appData.credentials.adminPass;
-        document.getElementById("headNotesInput").value = appData.headNotes || "";
+        document.getElementById("setAdminUser").value = systemConfig.credentials.adminUser;
+        document.getElementById("setAdminPass").value = systemConfig.credentials.adminPass;
+        document.getElementById("headNotesInput").value = systemConfig.headNotes || "";
     }
 
     function renderBaristaAccountsList() {
         const box = document.getElementById("baristaAccountsList");
         box.innerHTML = "";
-        if (!appData.baristas.length) {
+        if (!systemConfig.baristas.length) {
             box.innerHTML = "<div style='color:#777; font-size:0.88rem;'>لا توجد حسابات باريستا مضافة حالياً.</div>";
             return;
         }
 
-        appData.baristas.forEach((acc, idx) => {
+        systemConfig.baristas.forEach((acc, idx) => {
             const card = document.createElement("div");
             card.className = "barista-acc-card";
 
@@ -970,7 +1099,8 @@
             nameInp.value = acc.name || "";
             nameInp.placeholder = "اسم الباريستا";
             nameInp.addEventListener("input", () => {
-                appData.baristas[idx].name = nameInp.value.trim();
+                systemConfig.baristas[idx].name = nameInp.value.trim();
+                populateAdminBaristaSwitcher();
                 scheduleAutoSave();
             });
 
@@ -979,7 +1109,8 @@
             codeInp.value = acc.code || "";
             codeInp.placeholder = "كود / يوزر الدخول";
             codeInp.addEventListener("input", () => {
-                appData.baristas[idx].code = codeInp.value.trim();
+                systemConfig.baristas[idx].code = codeInp.value.trim();
+                populateAdminBaristaSwitcher();
                 scheduleAutoSave();
             });
 
@@ -988,7 +1119,7 @@
             passInp.value = acc.pass || "";
             passInp.placeholder = "كلمة المرور";
             passInp.addEventListener("input", () => {
-                appData.baristas[idx].pass = passInp.value.trim();
+                systemConfig.baristas[idx].pass = passInp.value.trim();
                 scheduleAutoSave();
             });
 
@@ -997,8 +1128,9 @@
             delBtn.className = "btn btn-danger";
             delBtn.textContent = "حذف";
             delBtn.addEventListener("click", () => {
-                appData.baristas.splice(idx, 1);
+                systemConfig.baristas.splice(idx, 1);
                 renderBaristaAccountsList();
+                populateAdminBaristaSwitcher();
                 scheduleAutoSave();
             });
 
@@ -1017,13 +1149,13 @@
             return;
         }
 
-        const duplicate = appData.baristas.some(b => (b.code || "").toLowerCase() === code.toLowerCase());
+        const duplicate = systemConfig.baristas.some(b => (b.code || "").toLowerCase() === code.toLowerCase());
         if (duplicate) {
             alert("هذا الكود مستخدم بالفعل لحساب باريستا آخر، اختر كوداً مختلفاً.");
             return;
         }
 
-        appData.baristas.push({
+        systemConfig.baristas.push({
             id: "b_" + Date.now(),
             name,
             code,
@@ -1035,6 +1167,7 @@
         document.getElementById("newBaristaPass").value = "";
 
         renderBaristaAccountsList();
+        populateAdminBaristaSwitcher();
         scheduleAutoSave();
     }
 
@@ -1042,19 +1175,19 @@
         const au = (document.getElementById("setAdminUser").value || "").trim();
         const ap = (document.getElementById("setAdminPass").value || "").trim();
 
-        if (au) appData.credentials.adminUser = au;
-        if (ap) appData.credentials.adminPass = ap;
-        appData.headNotes = document.getElementById("headNotesInput").value;
+        if (au) systemConfig.credentials.adminUser = au;
+        if (ap) systemConfig.credentials.adminPass = ap;
+        systemConfig.headNotes = document.getElementById("headNotesInput").value;
 
         buildDefaultInventoryTable();
-        await pushToFirestoreNow();
+        await pushCurrentStateNow();
         alert("تم حفظ الإعدادات وأكواد الباريستا ومزامنتها بنجاح.");
     }
 
     function renderCustomCategories() {
         const box = document.getElementById("customCategoriesBox");
         box.innerHTML = "";
-        appData.customCategories.forEach((catName, idx) => {
+        systemConfig.customCategories.forEach((catName, idx) => {
             const chip = document.createElement("div");
             chip.className = "cat-chip";
             const span = document.createElement("span");
@@ -1065,7 +1198,7 @@
             del.style.padding = "2px 7px";
             del.textContent = "×";
             del.addEventListener("click", () => {
-                appData.customCategories.splice(idx, 1);
+                systemConfig.customCategories.splice(idx, 1);
                 renderCustomCategories();
                 buildDefaultInventoryTable();
                 scheduleAutoSave();
@@ -1079,7 +1212,7 @@
         const tbody = document.getElementById("invTable");
         tbody.innerHTML = "";
         const fullList = INVENTORY_STRUCTURE.slice();
-        appData.customCategories.forEach(cat => {
+        systemConfig.customCategories.forEach(cat => {
             fullList.push({ type: "section", title: "قسم إضافي: " + cat });
             fullList.push({ type: "item", name: "" });
         });
@@ -1091,7 +1224,7 @@
                 secTr.innerHTML = '<td colspan="4">' + entry.title + '</td>';
                 tbody.appendChild(secTr);
             } else {
-                appendInventoryItemRow(entry.name, appData.inventoryValues[entry.name] || {});
+                appendInventoryItemRow(entry.name, sheetData.inventoryValues[entry.name] || {});
             }
         });
     }
@@ -1134,7 +1267,7 @@
         const updateRowDiff = () => {
             const key = nameInp.value.trim();
             if (key) {
-                appData.inventoryValues[key] = {
+                sheetData.inventoryValues[key] = {
                     required: reqInp.value,
                     current: curInp.value
                 };
@@ -1166,7 +1299,7 @@
         const inp = document.getElementById(type === "opening" ? "newOpenText" : "newCloseText");
         const val = (inp.value || "").trim();
         if (!val) return;
-        const list = type === "opening" ? appData.openingTasks : appData.closingTasks;
+        const list = type === "opening" ? sheetData.openingTasks : sheetData.closingTasks;
         list.push({ title: val, status: "", comment: "", updatedByBarista: "" });
         inp.value = "";
         renderTasks();
@@ -1180,7 +1313,7 @@
     }
 
     function buildTaskBox(type, boxId) {
-        const list = type === "opening" ? appData.openingTasks : appData.closingTasks;
+        const list = type === "opening" ? sheetData.openingTasks : sheetData.closingTasks;
         const box = document.getElementById(boxId);
         box.innerHTML = "";
 
@@ -1262,16 +1395,6 @@
             });
 
             card.append(top, cInp);
-
-            if (currentRole === "admin" && item.updatedByBarista) {
-                const byEl = document.createElement("div");
-                byEl.style.fontSize = "0.78rem";
-                byEl.style.color = "#5d4037";
-                byEl.style.marginTop = "5px";
-                byEl.textContent = "آخر تحديث بواسطة: " + item.updatedByBarista;
-                card.appendChild(byEl);
-            }
-
             box.appendChild(card);
         });
     }
@@ -1327,8 +1450,8 @@
     }
 
     function collectFullReportData() {
-        const barista = document.getElementById("baristaName").value || "غير محدد";
-        const evalDate = document.getElementById("evalDate").value || "غير محدد";
+        const barista = document.getElementById("baristaName").value || activeSheetKey || "غير محدد";
+        const evalDate = document.getElementById("evalDate").value || new Date().toISOString().slice(0, 10);
         const costControl = document.getElementById("costControl").value || "غير محدد";
         const totalScore = document.getElementById("totalText").textContent;
 
@@ -1380,13 +1503,13 @@
         });
 
         return {
+            sheetKey: activeSheetKey,
             barista, evalDate, costControl, totalScore,
-            lastActiveBarista: appData.lastActiveBarista || "",
-            openingTasks: appData.openingTasks,
-            closingTasks: appData.closingTasks,
+            openingTasks: sheetData.openingTasks,
+            closingTasks: sheetData.closingTasks,
             invItems, orders, shortages, wastes,
-            customCategories: appData.customCategories,
-            headNotes: appData.headNotes
+            customCategories: systemConfig.customCategories,
+            headNotes: systemConfig.headNotes
         };
     }
 
@@ -1394,9 +1517,8 @@
         const r = collectFullReportData();
         let html = "";
 
-        html += '<div class="report-card"><h4>📌 ملخص الشيفت والتقييم</h4><ul class="report-list">';
+        html += '<div class="report-card"><h4>📌 ملخص الشيفت والتقييم (ملف: ' + r.sheetKey + ')</h4><ul class="report-list">';
         html += '<li><strong>الباريستا:</strong> ' + r.barista + '</li>';
-        if (r.lastActiveBarista) html += '<li><strong>آخر حساب باريستا نشط:</strong> ' + r.lastActiveBarista + '</li>';
         html += '<li><strong>التاريخ:</strong> ' + r.evalDate + '</li>';
         html += '<li><strong>كوست كونترول / هدر:</strong> ' + r.costControl + '</li>';
         html += '<li><strong>إجمالي التقييم:</strong> ' + r.totalScore + '</li>';
@@ -1406,13 +1528,13 @@
 
         html += '<div class="report-card"><h4>🌅 مهام Opening</h4><ul class="report-list">';
         r.openingTasks.forEach(t => {
-            html += '<li>' + t.title + ' — <strong>' + (t.status || "لم يحدد") + '</strong>' + (t.comment ? ' (كومنت: ' + t.comment + ')' : '') + (t.updatedByBarista ? ' — <em>بواسطة: ' + t.updatedByBarista + '</em>' : '') + '</li>';
+            html += '<li>' + t.title + ' — <strong>' + (t.status || "لم يحدد") + '</strong>' + (t.comment ? ' (كومنت: ' + t.comment + ')' : '') + '</li>';
         });
         html += '</ul></div>';
 
         html += '<div class="report-card"><h4>🌙 مهام Closing</h4><ul class="report-list">';
         r.closingTasks.forEach(t => {
-            html += '<li>' + t.title + ' — <strong>' + (t.status || "لم يحدد") + '</strong>' + (t.comment ? ' (كومنت: ' + t.comment + ')' : '') + (t.updatedByBarista ? ' — <em>بواسطة: ' + t.updatedByBarista + '</em>' : '') + '</li>';
+            html += '<li>' + t.title + ' — <strong>' + (t.status || "لم يحدد") + '</strong>' + (t.comment ? ' (كومنت: ' + t.comment + ')' : '') + '</li>';
         });
         html += '</ul></div>';
 
@@ -1433,10 +1555,169 @@
         document.getElementById("fullReportContent").innerHTML = html;
     }
 
+    function exportLinesToRealPdf(docTitle, metaLines, sectionBlocks, fileName) {
+        if (!window.jspdf || !window.jspdf.jsPDF) {
+            alert("تعذر تحميل مكتبة PDF، جرب استخدام زر الطباعة.");
+            return;
+        }
+
+        const scale = 2;
+        const pageWidthPx = 794;
+        const marginPx = 36;
+        const contentWidthPx = pageWidthPx - marginPx * 2;
+
+        const measureCanvas = document.createElement("canvas");
+        const mCtx = measureCanvas.getContext("2d");
+        mCtx.font = "16px 'Segoe UI', Tahoma, Arial, sans-serif";
+
+        function wrapLine(text, maxWidth) {
+            const words = String(text || "").split(" ");
+            const lines = [];
+            let current = "";
+            for (const w of words) {
+                const candidate = current ? current + " " + w : w;
+                if (mCtx.measureText(candidate).width <= maxWidth) {
+                    current = candidate;
+                } else {
+                    if (current) lines.push(current);
+                    current = w;
+                }
+            }
+            if (current) lines.push(current);
+            return lines.length ? lines : [""];
+        }
+
+        const renderedLines = [];
+        renderedLines.push({ text: docTitle, size: 22, bold: true, color: "#4a2c2a", spaceAfter: 8 });
+        metaLines.forEach(ml => {
+            wrapLine(ml, contentWidthPx).forEach(wl => {
+                renderedLines.push({ text: wl, size: 14, bold: false, color: "#333333", spaceAfter: 4 });
+            });
+        });
+        renderedLines.push({ text: "____________________________________________________________", size: 12, bold: false, color: "#bcaaa4", spaceAfter: 12 });
+
+        sectionBlocks.forEach(sec => {
+            renderedLines.push({ text: sec.heading, size: 17, bold: true, color: "#1565c0", spaceAfter: 6 });
+            if (!sec.items.length) {
+                renderedLines.push({ text: "- لا توجد بيانات مسجلة", size: 14, bold: false, color: "#777777", spaceAfter: 8 });
+            } else {
+                sec.items.forEach(it => {
+                    wrapLine("• " + it, contentWidthPx - 10).forEach(wl => {
+                        renderedLines.push({ text: wl, size: 14, bold: false, color: "#222222", spaceAfter: 4 });
+                    });
+                });
+                renderedLines.push({ text: "", size: 10, bold: false, color: "#ffffff", spaceAfter: 8 });
+            }
+        });
+
+        const maxPageHeightPx = 1122;
+        const usableHeightPx = maxPageHeightPx - marginPx * 2;
+
+        const pages = [[]];
+        let usedH = 0;
+
+        renderedLines.forEach(item => {
+            const lineH = item.size * 1.45 + item.spaceAfter;
+            if (usedH + lineH > usableHeightPx && pages[pages.length - 1].length > 0) {
+                pages.push([]);
+                usedH = 0;
+            }
+            pages[pages.length - 1].push(item);
+            usedH += lineH;
+        });
+
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF({ orientation: "portrait", unit: "px", format: "a4" });
+        const pdfPageWidth = pdf.internal.pageSize.getWidth();
+        const pdfPageHeight = pdf.internal.pageSize.getHeight();
+
+        pages.forEach((pageItems, pIdx) => {
+            if (pIdx > 0) pdf.addPage();
+
+            const canvas = document.createElement("canvas");
+            canvas.width = pageWidthPx * scale;
+            canvas.height = maxPageHeightPx * scale;
+            const ctx = canvas.getContext("2d");
+            ctx.scale(scale, scale);
+
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, pageWidthPx, maxPageHeightPx);
+            ctx.direction = "rtl";
+            ctx.textAlign = "right";
+            ctx.textBaseline = "top";
+
+            let y = marginPx;
+            pageItems.forEach(item => {
+                ctx.font = (item.bold ? "bold " : "") + item.size + "px 'Segoe UI', Tahoma, Arial, sans-serif";
+                ctx.fillStyle = item.color;
+                ctx.fillText(item.text, pageWidthPx - marginPx, y);
+                y += item.size * 1.45 + item.spaceAfter;
+            });
+
+            const imgData = canvas.toDataURL("image/png", 1.0);
+            pdf.addImage(imgData, "PNG", 0, 0, pdfPageWidth, pdfPageHeight);
+        });
+
+        pdf.save(fileName);
+    }
+
+    function downloadFullReportPdf() {
+        const r = collectFullReportData();
+        const meta = [
+            "الباريستا: " + r.barista + " | الكود: " + r.sheetKey,
+            "التاريخ: " + r.evalDate + " | التقييم: " + r.totalScore + " | كوست كونترول: " + r.costControl
+        ];
+        const blocks = [
+            {
+                heading: "مهام Opening",
+                items: r.openingTasks.map(t => t.title + " [" + (t.status || "لم يحدد") + "]" + (t.comment ? " - كومنت: " + t.comment : ""))
+            },
+            {
+                heading: "مهام Closing",
+                items: r.closingTasks.map(t => t.title + " [" + (t.status || "لم يحدد") + "]" + (t.comment ? " - كومنت: " + t.comment : ""))
+            },
+            {
+                heading: "الجرد",
+                items: r.invItems.map(it => it.name + " | مطلوب: " + it.req + " | موجود: " + it.cur + " | فرق: " + it.diff)
+            },
+            {
+                heading: "الطلبية",
+                items: r.orders.map(o => o.item + " (" + o.qty + " " + o.unit + ") - " + o.status + (o.notes ? " - " + o.notes : ""))
+            },
+            {
+                heading: "نواقص البار",
+                items: r.shortages.map(s => s.item + " (" + s.qty + ")" + (s.notes ? " - " + s.notes : ""))
+            },
+            {
+                heading: "الهالك",
+                items: r.wastes.map(w => w.item + " (" + w.qty + ") - السبب: " + w.reason + " - التكلفة: " + w.cost)
+            }
+        ];
+
+        const safeFile = "Taqreer-" + sanitizeDocId(r.sheetKey) + "-" + sanitizeDocId(r.evalDate) + ".pdf";
+        exportLinesToRealPdf("تقرير البار والباريستا الكامل", meta, blocks, safeFile);
+    }
+
+    function downloadInventoryPdf() {
+        const r = collectFullReportData();
+        const meta = [
+            "الباريستا: " + r.barista + " | الكود: " + r.sheetKey,
+            "التاريخ: " + r.evalDate
+        ];
+        const blocks = [
+            {
+                heading: "أصناف الجرد",
+                items: r.invItems.map(it => it.name + " | مطلوب: " + it.req + " | موجود: " + it.cur + " | فرق: " + it.diff)
+            }
+        ];
+        const safeFile = "Gard-" + sanitizeDocId(r.sheetKey) + "-" + sanitizeDocId(r.evalDate) + ".pdf";
+        exportLinesToRealPdf("تقرير الجرد اليومي للبار", meta, blocks, safeFile);
+    }
+
     function sendFullReportWhatsapp() {
         const r = collectFullReportData();
         const lines = [
-            "📊 *تقرير البار والباريستا الكامل*",
+            "📊 *تقرير البار والباريستا (" + r.sheetKey + ")*",
             "👤 الباريستا: " + r.barista,
             "📅 التاريخ: " + r.evalDate,
             "⭐ التقييم: " + r.totalScore,
@@ -1456,10 +1737,10 @@
         window.open("https://wa.me/?text=" + encodeURIComponent(lines.join("\n")), "_blank");
     }
 
-    function sendInventoryPdfToWhatsapp() {
+    function sendInventoryWhatsapp() {
         const r = collectFullReportData();
         const lines = [
-            "📦 *تقرير الجرد (PDF)*",
+            "📦 *تقرير الجرد (" + r.sheetKey + ")*",
             "👤 الباريستا: " + r.barista,
             "📅 التاريخ: " + r.evalDate,
             "--------------------------"
@@ -1467,7 +1748,6 @@
         r.invItems.forEach(it => {
             lines.push("• " + it.name + " | مطلوب: " + it.req + " | موجود: " + it.cur + " | فرق: " + it.diff);
         });
-        window.print();
         window.open("https://wa.me/?text=" + encodeURIComponent(lines.join("\n")), "_blank");
     }
 
@@ -1476,6 +1756,13 @@
         if (e.key === "Enter") attemptLogin();
     });
     document.getElementById("logoutBtn").addEventListener("click", logoutToLogin);
+
+    document.getElementById("adminSelectedBarista").addEventListener("change", async (e) => {
+        await pushCurrentStateNow();
+        const selectedCode = e.target.value;
+        const found = systemConfig.baristas.find(b => b.code === selectedCode);
+        await loadSheetForKey(selectedCode, found ? found.name : selectedCode);
+    });
 
     document.getElementById("openSettingsBtn").addEventListener("click", () => {
         syncSettingsInputs();
@@ -1494,7 +1781,7 @@
         const inp = document.getElementById("newCategoryInput");
         const cat = (inp.value || "").trim();
         if (!cat) return;
-        appData.customCategories.push(cat);
+        systemConfig.customCategories.push(cat);
         inp.value = "";
         renderCustomCategories();
         buildDefaultInventoryTable();
@@ -1509,6 +1796,7 @@
     document.getElementById("closeReportsBtn").addEventListener("click", () => {
         document.getElementById("reportsPanel").style.display = "none";
     });
+    document.getElementById("downloadFullPdfBtn").addEventListener("click", downloadFullReportPdf);
     document.getElementById("printFullReportBtn").addEventListener("click", () => {
         renderFullAdminReport();
         window.print();
@@ -1517,7 +1805,8 @@
 
     document.getElementById("addOpenBtn").addEventListener("click", () => addNewTask("opening"));
     document.getElementById("addCloseBtn").addEventListener("click", () => addNewTask("closing"));
-    document.getElementById("sendInvWhatsappPdfBtn").addEventListener("click", sendInventoryPdfToWhatsapp);
+    document.getElementById("downloadInvPdfBtn").addEventListener("click", downloadInventoryPdf);
+    document.getElementById("sendInvWhatsappPdfBtn").addEventListener("click", sendInventoryWhatsapp);
 
     document.getElementById("moreInvBtn").addEventListener("click", () => appendInventoryItemRow("", {}));
     document.getElementById("moreOrderBtn").addEventListener("click", () => { appendOrderRow({}); scheduleAutoSave(); });
@@ -1528,12 +1817,13 @@
         calcScores();
         scheduleAutoSave();
     });
-    document.addEventListener("change", () => {
+    document.addEventListener("change", (e) => {
+        if (e.target && e.target.id === "adminSelectedBarista") return;
         calcScores();
         scheduleAutoSave();
     });
 
-    loadInitialData();
+    loadConfigOnStart();
 </script>
 </body>
 </html>
